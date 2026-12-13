@@ -37,6 +37,7 @@ PAGES = [
     "🗂️ 资料中心",
     "📝 申报草稿中心",
     "📊 财务报表",
+    "🧾 公司注销",
     "📚 政策知识库",
     "🤖 AI 助手",
     "⚙️ 设置",
@@ -66,7 +67,7 @@ def _assert_clean(at: AppTest, context: str = "") -> None:
 
 
 def test_app_renders() -> None:
-    """入口脚本可以正常渲染，侧边栏包含全部 22 个页面。"""
+    """入口脚本可以正常渲染，侧边栏包含全部 23 个页面。"""
     at = _new_app()
     _assert_clean(at, "首页")
     labels = [button.label for button in at.button]
@@ -804,3 +805,10 @@ def test_ingest_pool_safety_buttons() -> None:
     _assert_clean(at, "票据池安全")
     assert at.checkbox(key="ingest_invoices_delete_confirm")
     assert at.button(key="ingest_invoices_ignore")
+
+
+def test_deregistration_page_renders() -> None:
+    at = _new_app()
+    _goto(at, "🧾 公司注销")
+    _assert_clean(at, "公司注销")
+    assert at.button(key="dereg_export")
