@@ -1,0 +1,117 @@
+"""📊 经营分析：项目/客户视角的轻量管理报表（v1.64）。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from management import analysis
+from ui.components import downloads, nav, theme, ui
+
+
+def _money_table(rows: list[dict], columns: dict[str, str]) -> pd.DataFrame:
+    return pd.DataFrame([{label: row.get(key) for key, label in columns.items()} for row in rows])
+
+
+def render() -> None:
+    ui.page_header(
+        "经营分析",
+        "同一套台账，按项目/客户看收入、费用、利润和现金；管理口径，不用于纳税申报。",
+        icon="📊",
+    )
+    st.caption(
+        "给收入/费用打上「项目标签」后，这里才能按项目算利润；未打标签的公共费用不参与项目分摊。"
+    )
+    range_key = st.selectbox("分析期间", list(analysis.RANGES), index=1, key="analysis_range")
+    data = analysis.build_analysis(range_key)
+    if data["untagged"]["total"]:
+        st.warning(
+            f"本期有 {data['untagged']['income']} 笔收入、{data['untagged']['expense']} 笔费用未打项目标签；"
+            "项目利润会偏低或归入「未分类」。可到台账管理给记录补标签。",
+            icon="🏷️",
+        )
+        if st.button("去台账管理补标签", key="analysis_goto_ledger", width="content"):
+            nav.goto(nav.PAGE_LEDGER)
+    ui.metric_row(
+        [
+            {"label": "不含税收入", "value": f"¥{data['revenue']:,.2f}"},
+            {"label": "费用合计", "value": f"¥{data['expense']:,.2f}"},
+            {"label": "经营利润（估算）", "value": f"¥{data['profit']:,.2f}"},
+            {"label": "现金净流入", "value": f"¥{data['cash']['net']:,.2f}"},
+        ],
+        columns=4,
+    )
+    tabs = st.tabs(["项目利润", "客户收入", "现金流", "应收应付"])
+    with tabs[0]:
+        if data["project_rows"]:
+            frame = pd.DataFrame([
+                {"项目": row["project"], "收入（不含税）": row["revenue"], "直接费用": row["cost"],
+                 "项目利润": row["profit"], "收入笔数": row["income_count"], "费用笔数": row["expense_count"]}
+                for row in data["project_rows"]
+            ])
+            st.dataframe(frame, hide_index=True, width="stretch", column_config={
+                "收入（不含税）": st.column_config.NumberColumn(format="¥%.2f"),
+                "直接费用": st.column_config.NumberColumn(format="¥%.2f"),
+                "项目利润": st.column_config.NumberColumn(format="¥%.2f"),
+            })
+        else:
+            st.info("本期还没有带项目标签的收入/费用。")
+        with st.expander("口径说明", expanded=False):
+            for note in data["notes"]:
+                st.markdown(f"- {note}")
+    with tabs[1]:
+        if data["customer_rows"]:
+            frame = _money_table(data["customer_rows"], {"customer": "客户", "revenue": "收入（不含税）", "count": "笔数"})
+            st.dataframe(frame, hide_index=True, width="stretch", column_config={"收入（不含税）": st.column_config.NumberColumn(format="¥%.2f")})
+        else:
+            st.info("本期没有收入记录。")
+    with tabs[2]:
+        st.caption("按已导入银行流水汇总；余额为累计流水估算，不等于银行对账单余额。")
+        cash = data["cash"]
+        ui.metric_row([
+            {"label": "流入", "value": f"¥{cash['in']:,.2f}"},
+            {"label": "流出", "value": f"¥{cash['out']:,.2f}"},
+            {"label": "净流入", "value": f"¥{cash['net']:,.2f}"},
+            {"label": "累计余额（估算）", "value": f"¥{cash['balance']:,.2f}"},
+        ], columns=4)
+        st.caption(f"本期银行流水 {cash['count']} 笔。")
+    with tabs[3]:
+        cols = st.columns(2)
+        cols[0].metric("应收未结", f"¥{data['ar_total']:,.2f}")
+        cols[1].metric("应付未结", f"¥{data['ap_total']:,.2f}")
+        rows = data["receivables"] + data["payables"]
+        if rows:
+            frame = pd.DataFrame([
+                {"类型": i.get("kind"), "对方": i.get("counterparty"), "日期": i.get("date"),
+                 "金额": i.get("amount"), "已结": i.get("settled_amount"),
+                 "未结": round(float(i.get("amount") or 0) - float(i.get("settled_amount") or 0), 2),
+                 "状态": i.get("status")}
+                for i in rows
+            ])
+            st.dataframe(frame, hide_index=True, width="stretch", column_config={
+                "金额": st.column_config.NumberColumn(format="¥%.2f"),
+                "已结": st.column_config.NumberColumn(format="¥%.2f"),
+                "未结": st.column_config.NumberColumn(format="¥%.2f"),
+            })
+        else:
+            st.info("目前没有未结应收/应付。")
+    if st.button("📤 导出经营分析 Excel", key="analysis_export", width="stretch"):
+        try:
+            path = analysis.export_analysis(range_key)
+            st.session_state["_analysis_export"] = str(path)
+            st.success(f"已生成：{path}")
+        except Exception as exc:  # noqa: BLE001
+            st.error(f"导出失败：{exc}")
+    raw = st.session_state.get("_analysis_export")
+    if raw and Path(raw).exists():
+        downloads.download_or_save(
+            "取用经营分析",
+            file_path=Path(raw),
+            file_name=Path(raw).name,
+            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            key="analysis_download",
+        )
+    st.caption("经营分析为管理口径，和税务申报口径可能不同；不要用它代替申报表。")
+    theme.disclaimer()

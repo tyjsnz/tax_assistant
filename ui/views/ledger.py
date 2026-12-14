@@ -29,6 +29,7 @@ INCOME_FIELDS: list[Field] = [
     {"field": "client", "label": "客户名称", "type": "text"},
     {"field": "description", "label": "业务描述", "type": "text"},
     {"field": "category", "label": "业务类别", "type": "select", "options": LA.INCOME_CATEGORIES},
+    {"field": "project", "label": "项目标签", "type": "text"},
     {"field": "invoice_type", "label": "发票类型", "type": "select", "options": LA.INVOICE_TYPES},
     {"field": "invoice_no", "label": "发票号码", "type": "text"},
     {"field": "inclusive_amount", "label": "含税金额", "type": "money"},
@@ -42,6 +43,7 @@ EXPENSE_FIELDS: list[Field] = [
     {"field": "date", "label": "日期", "type": "date"},
     {"field": "description", "label": "费用描述", "type": "text"},
     {"field": "category", "label": "费用类别", "type": "select", "options": LA.EXPENSE_CATEGORIES},
+    {"field": "project", "label": "项目标签", "type": "text"},
     {"field": "amount", "label": "金额（含税）", "type": "money"},
     {"field": "is_rd_related", "label": "研发相关", "type": "bool"},
     {"field": "vendor", "label": "供应商", "type": "text"},
@@ -326,6 +328,7 @@ def _income_form() -> None:
             income_date = st.date_input("收款日期", value=config.today(), key="income_form_date")
             client = st.text_input("客户名称", key="income_form_client", placeholder="如：云图科技")
             category = st.selectbox("业务类别", LA.INCOME_CATEGORIES, key="income_form_category")
+            project = st.text_input("项目标签（可选）", key="income_form_project", placeholder="如：XX 项目；用于经营分析")
         with col2:
             inclusive = st.number_input(
                 "含税金额（元）", min_value=0.0, step=100.0, format="%.2f", key="income_form_amount"
@@ -351,6 +354,7 @@ def _income_form() -> None:
                 "inclusive_amount": inclusive,
                 "invoice_type": invoice_type,
                 "category": category,
+                "project": project,
                 "description": description,
                 "invoice_no": invoice_no,
                 "is_rd_related": is_rd,
@@ -451,6 +455,7 @@ def _expense_form() -> None:
             expense_date = st.date_input("发生日期", value=config.today(), key="expense_form_date")
             description = st.text_input("费用描述", key="expense_form_description")
             category = st.selectbox("费用类别", LA.EXPENSE_CATEGORIES, key="expense_form_category")
+            project = st.text_input("项目标签（可选）", key="expense_form_project", placeholder="公共费用可留空")
         with col2:
             amount = st.number_input(
                 "金额（含税，元）", min_value=0.0, step=100.0, format="%.2f", key="expense_form_amount"
@@ -474,6 +479,7 @@ def _expense_form() -> None:
                 "description": description,
                 "amount": amount,
                 "category": category,
+                "project": project,
                 "is_rd_related": is_rd,
                 "vendor": vendor,
                 "receipt_no": receipt_no,

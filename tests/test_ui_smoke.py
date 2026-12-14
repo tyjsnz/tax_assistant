@@ -22,6 +22,7 @@ PAGES = [
     "🚀 新手引导",
     "🗓️ 报税日历",
     "📒 台账管理",
+    "📊 经营分析",
     "👥 员工与工资",
     "🧯 离职与纠错",
     "📥 票据与流水",
@@ -67,7 +68,7 @@ def _assert_clean(at: AppTest, context: str = "") -> None:
 
 
 def test_app_renders() -> None:
-    """入口脚本可以正常渲染，侧边栏包含全部 23 个页面。"""
+    """入口脚本可以正常渲染，侧边栏包含全部 24 个页面。"""
     at = _new_app()
     _assert_clean(at, "首页")
     labels = [button.label for button in at.button]
@@ -812,3 +813,10 @@ def test_deregistration_page_renders() -> None:
     _goto(at, "🧾 公司注销")
     _assert_clean(at, "公司注销")
     assert at.button(key="dereg_export")
+
+
+def test_business_analysis_page_renders() -> None:
+    at = _new_app()
+    _goto(at, "📊 经营分析")
+    _assert_clean(at, "经营分析")
+    assert at.button(key="analysis_export")
