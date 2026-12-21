@@ -37,7 +37,7 @@ from filing.guide import build_guide
 from filing.validator import validate_bundle
 
 FORM_ID = "CIT_PREPAY"
-FORM_NAME = "企业所得税月（季）度预缴纳税申报表（A类）"
+FORM_NAME = "企业所得税季度预缴测算辅助表（A类格式，非正式申报表）"
 CATEGORY = "企业所得税"
 FREQUENCY = "quarterly"
 PERIOD_KIND = "quarter"
@@ -116,6 +116,8 @@ def _quarter_stats(quarters: list[str]) -> list[dict[str, Any]]:
                 "income_inclusive": income["total_inclusive"],
                 "expense": expense["total"],
                 "profit": round2(income["total_exclusive"] - expense["total"]),
+                "expense": round2(expense["total"]),
+                "by_category": expense.get("by_category") or {},
                 "rd_cost": rd["rd_cost"],
                 "rd_deduction": rd["rd_deduction"],
             }
@@ -133,6 +135,12 @@ def _compute(period: Any) -> dict[str, Any]:
     current = stats[-1]
     ytd_profit = round2(sum(item["profit"] for item in stats))
     rd_ytd = rd_ytd_summary(quarter)
+    cost_categories = {"工资", "社保", "房租", "研发材料", "折旧"}
+    for item in stats:
+        item["cost"] = round2(sum(float((item.get("by_category") or {}).get(cat, {}).get("amount") or 0) for cat in cost_categories))
+        item["period_expense"] = round2(float(item.get("expense") or 0) - item["cost"])
+    ytd_cost = round2(sum(item["cost"] for item in stats))
+    ytd_period_expense = round2(sum(item["period_expense"] for item in stats))
 
     # 小型微利条件：读取年度输入中的从业人数、资产总额、限制行业；未填写时不得默认符合。
     try:
@@ -159,6 +167,7 @@ def _compute(period: Any) -> dict[str, Any]:
             employees=employees,
             total_assets=total_assets,
             is_restricted_industry=is_restricted,
+            rd_deduction_allowed=(index >= 2),
         )
         paid = round2(paid + prior["prepay_payable"])
 
@@ -171,6 +180,7 @@ def _compute(period: Any) -> dict[str, Any]:
         employees=employees,
         total_assets=total_assets,
         is_restricted_industry=is_restricted,
+        rd_deduction_allowed=(current_index >= 2),
     )
     taxable = round2(calc["taxable_income_ytd"])
     standard_tax = round2(taxable * 0.25)
@@ -178,7 +188,8 @@ def _compute(period: Any) -> dict[str, Any]:
     reduction = round2(standard_tax - actual_tax)
     line_values = {
         "1": round2(sum(item["income_exclusive"] for item in stats)),
-        "2": round2(sum(item["expense"] for item in stats)),
+        # 营业成本按费用类别归集；不等于会计账簿的营业成本（服务企业工资常计入管理费用）。
+        "2": ytd_cost,
         "3": ytd_profit,
         "4": 0.0,
         "5": 0.0,
@@ -203,6 +214,8 @@ def _compute(period: Any) -> dict[str, Any]:
         "quarter_stats": stats,
         "quarter_profit": current["profit"],
         "ytd_profit": ytd_profit,
+        "ytd_cost": ytd_cost,
+        "ytd_period_expense": ytd_period_expense,
         "rd_ytd": {
             "rd_cost": round2(rd_ytd["rd_cost"]),
             "rd_deduction": round2(rd_ytd["rd_deduction"]),
@@ -252,6 +265,8 @@ def build_cit_prepay(period: Any) -> dict[str, Any]:
             "revenue": line_values["1"],
             "cost": line_values["2"],
             "profit": line_values["3"],
+            "cost": line_values["2"],
+            "period_expense": computed["ytd_period_expense"],
             "rd_deduction": line_values["8"],
             "taxable_income": line_values["9"],
             "standard_tax": line_values["11"],
@@ -272,15 +287,20 @@ def build_cit_prepay(period: Any) -> dict[str, Any]:
         "summary": {"level": "PASS", "text": ""},
         "guide": [],
         "warnings": list(computed.get("warnings") or []),
+        "is_formal_filing": False,
         "risk_notes": [
-            "季度预缴按台账利润估算，未考虑纳税调整、以前年度亏损、不征税收入/免税收入等；不能直接当作 A 类申报表。",
+            "本表是季度预缴测算辅助表，不是正式 A 类申报表；请按利润表/电子税务局预填核对后再申报。",
+            "第2行营业成本按费用类别（工资/社保/房租/研发材料/折旧）归集，可能与会计营业成本不同；第4—7行暂固定为0，特定业务/不征税/免税/减计收入需手工调整。",
+            "季度预缴按台账利润估算，未考虑纳税调整、以前年度亏损等；不能直接当作 A 类申报表。",
             "小型微利企业需同时满足：年应纳税所得额≤300万、从业人数≤300、资产总额≤5000万、非限制/禁止行业；人数/资产按全年季度平均值，需在年度数据中填写确认。",
-            "研发加计扣除在预缴阶段的适用时点按政策执行；本表按年初至今估算，请与主管税务机关/会计确认。",
+            "研发加计扣除在预缴阶段的适用时点按政策执行：Q1 预缴暂不计入；Q2/Q3 按政策时点估列，请与主管税务机关/会计确认。",
         ],
         "data": {
             "quarter_profit": computed["quarter_profit"],
             "ytd_profit": computed["ytd_profit"],
             "rd_ytd": computed["rd_ytd"],
+            "ytd_cost": computed["ytd_cost"],
+            "ytd_period_expense": computed["ytd_period_expense"],
             "quarters": computed["quarters"],
             "quarter_stats": computed["quarter_stats"],
             "start": computed["start"],

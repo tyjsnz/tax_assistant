@@ -612,6 +612,11 @@ def confirm_period(
             primary_entry_no = posted_entries[0]["entry_no"] if posted_entries else ""
     else:
         warnings.append("本期无金额大于 0 的工资记录，未生成工资凭证。")
+    if float(totals.get("gross") or 0) > 0:
+        warnings.append(
+            "工资凭证只包含个人代扣的社保/公积金和个税；单位承担的社保、公积金尚未入账。"
+            "请按社保/公积金缴费凭证另行计提（借：管理费用/研发支出，贷：应付职工薪酬/其他应付款），否则成本费用和负债会少计。"
+        )
 
     draft_count = sum(1 for row in rows if _text(row.get("status")) == "草稿")
     confirmed_rows: list[dict[str, Any]] = []

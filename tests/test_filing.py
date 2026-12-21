@@ -215,22 +215,24 @@ class TestCitPrepay:
         bundle = build_cit_prepay("2026Q1")
         lines = {str(index): _line_value(bundle, str(index)) for index in range(1, 16)}
         assert lines["1"] == 198019.79
-        assert lines["2"] == 100530.0
+        # 营业成本按费用类别归集，不等于全部费用；第3行利润总额包含期间费用。
+        assert lines["2"] == 98600.0
         assert lines["3"] == 97489.79
         assert lines["4"] == lines["5"] == lines["6"] == lines["7"] == 0.0
-        assert lines["8"] == 70480.0
-        assert lines["9"] == 27009.79
+        # Q1 预缴暂不享受研发加计扣除；Q2/Q3 再按政策时点估列。
+        assert lines["8"] == 0.0
+        assert lines["9"] == 97489.79
         assert lines["10"] == 0.25
-        assert lines["11"] == 6752.45
+        assert lines["11"] == 24372.45
         # 未填写从业人数/资产总额：不再默认小型微利 5%，按 25% 估算。
         assert lines["12"] == 0.0
-        assert lines["13"] == 6752.45
+        assert lines["13"] == 24372.45
         assert lines["14"] == 0.0
-        assert lines["15"] == 6752.45
+        assert lines["15"] == 24372.45
         assert round2(lines["13"] - lines["14"]) == lines["15"]
         assert round2(lines["9"] * 0.25) == lines["11"]
         assert round2(lines["11"] - lines["12"]) == lines["13"]
-        assert bundle["totals"]["prepay_payable"] == 6752.45
+        assert bundle["totals"]["prepay_payable"] == 24372.45
         assert bundle["totals"]["qualifies_small_low_profit"] is False
         assert bundle["calc"]["effective_rate"] == 0.25
         assert any("未提供" in reason for reason in bundle["calc"]["small_low_profit_check"]["reasons"])

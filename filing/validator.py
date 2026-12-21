@@ -391,8 +391,15 @@ def _check_cit(bundle: dict[str, Any], period: str) -> list[dict[str, Any]]:
         )
 
     v = {str(index): _line_value(lines, str(index)) for index in range(1, 16)}
+    period_expense = round2(computed.get("ytd_period_expense") or 0.0)
     details.append(
-        _compare("勾稽：第3行 = 第1行 - 第2行", round2(v["1"] - v["2"]), v["3"], tol=0.02, warn_tol=1.0)
+        _compare(
+            "勾稽：第3行 = 第1行 - 第2行 - 期间费用（按费用类别归集）",
+            round2(v["1"] - v["2"] - period_expense),
+            v["3"],
+            tol=0.02,
+            warn_tol=1.0,
+        )
     )
     details.append(
         _compare(

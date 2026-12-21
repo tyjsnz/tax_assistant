@@ -193,6 +193,8 @@ def filing_deadlines(year: int) -> list[dict[str, Any]]:
                     "months_cn": months_cn,
                     "note": spec.get("note", ""),
                     "description": description,
+                    "holiday_adjusted": False,
+                    "calendar_warning": "当前仅按周末顺延，未自动处理法定节假日；请以主管税务机关年度申报日历公告为准。",
                     "disclaimer": DISCLAIMER,
                 }
             )

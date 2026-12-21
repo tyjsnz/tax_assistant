@@ -202,6 +202,7 @@ def calc_cit_prepay(
     total_assets: float | None = None,
     is_restricted_industry: bool = False,
     is_small_low_profit: bool | None = None,
+    rd_deduction_allowed: bool = True,
 ) -> dict[str, Any]:
     """计算季度企业所得税预缴额（按月/季实际利润额预缴，可享受研发加计扣除）。
 
@@ -213,7 +214,16 @@ def calc_cit_prepay(
     quarter_profit_d = Decimal(str(round2(quarter_profit)))
     ytd_profit_d = Decimal(str(round2(ytd_profit)))
     ytd_paid_d = Decimal(str(round2(ytd_cit_paid)))
-    rd_deduction = (Decimal(str(round2(rd_cost_ytd))) * Decimal(str(params["rd_deduction_ratio"]))).quantize(Decimal("0.01"))
+    rd_deduction = (
+        Decimal(str(round2(rd_cost_ytd))) * Decimal(str(params["rd_deduction_ratio"]))
+        if rd_deduction_allowed
+        else Decimal("0.00")
+    ).quantize(Decimal("0.01"))
+    if not rd_deduction_allowed and float(rd_cost_ytd or 0) > 0:
+        warnings.append(
+            "按研发加计扣除预缴时点口径，本季度暂不计入研发加计扣除；Q1 预缴通常不能享受，"
+            "请在 7 月/10 月预缴或年度汇算按政策确认，不要把本表当作最终申报数。"
+        )
 
     taxable_ytd = ytd_profit_d - rd_deduction
     if taxable_ytd < 0:

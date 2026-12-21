@@ -553,3 +553,11 @@ def test_rd_review_categories_warn_not_auto_eligible():
     result = aggregate_rd_expenses(expenses, period="2026Q1")
     assert result["source_count"] == 2
     assert any("需逐笔确认" in warning for warning in result["warnings"])
+
+
+def test_calendar_deadline_warns_holiday_not_adjusted():
+    from engine.tax_calendar import filing_deadlines
+    items = filing_deadlines(2026)
+    assert items
+    assert all(item.get("holiday_adjusted") is False for item in items)
+    assert any("法定节假日" in item.get("calendar_warning", "") for item in items)
