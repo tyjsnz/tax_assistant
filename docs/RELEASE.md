@@ -28,12 +28,23 @@
 
 ## 4. 构建与分发
 
-- [ ] `docker build -t tax-agent .` 成功，容器可启动并挂载 data
+### 当前分发策略（2026-12-22 起）
+
+- [ ] **默认只构建 macOS arm64（M1 及以后）安装包**；
+- [ ] Windows 等其它平台**默认不生成可执行程序**，等需要时手动触发 `Build desktop installers` 并勾选 `build_windows`；
+- [ ] 官网只部署网站页面；**不再向服务器上传 `.app`、`.exe`、源码 zip/tar.gz、`app.tar.gz` 等程序包**；
+- [ ] 源码/版本包只走 GitHub Releases（供二次开发）；官网只提供在线体验。
+
+### 常规检查
+
+- [ ] `docker build -t tax-agent .` 成功，容器可启动并挂载 data（服务器在线体验）
 - [ ] Docker 内健康检查：`curl http://localhost:8501/_stcore/health` → `ok`
 - [ ] `pip install -r requirements.txt` 在干净虚拟环境成功
 - [ ] 版本 tag：`git tag -a vX.Y.Z -m "..."` 并推送
 
 ## 5. GitHub Release
+
+默认只上传 macOS arm64 安装包 + 源码包；Windows 资产仅在按需构建时上传。
 
 标题：`vX.Y.Z`
 

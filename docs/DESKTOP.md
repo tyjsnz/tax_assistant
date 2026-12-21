@@ -4,8 +4,11 @@
 
 ## 产物
 
-- macOS：`税小智.app`（压缩为 `税小智-macos.zip`）
-- Windows：`税小智\税小智.exe`（压缩为 `税小智-windows.zip`）
+默认只构建 **macOS arm64（M1 及以后）**：
+
+- macOS arm64：`税小智.app`（压缩为 `税小智-macos.zip`）
+
+Windows 等其他平台**默认不构建**；需要时手动触发 `Build desktop installers` 工作流并勾选 `build_windows`，或本地按 `packaging/README.md` 构建。
 
 ## 首次打开
 
@@ -22,11 +25,15 @@
 
 见 [packaging/README.md](../packaging/README.md)。
 
-GitHub Actions 提供 `Build desktop installers` 工作流（手动触发或 tag），产出 macOS/Windows 工件。
+GitHub Actions 提供 `Build desktop installers` 工作流：
+
+- tag 推送 / 手动触发默认只产出 macOS arm64 工件；
+- 只有手动触发并勾选 `build_windows` 才构建 Windows；
+- 服务器只部署网站页面，不再上传 `.app`、`.exe`、源码包、tar.gz 等程序包。
 
 ## 已构建产物
 
 - macOS arm64：`dist_desktop/税小智.app` / `税小智-macos.zip`（约 101 MB）
-- Windows：由 GitHub Actions `Build desktop installers` 产出 `税小智-windows.zip`
+- Windows（按需）：手动触发 `Build desktop installers` 并勾选 `build_windows` 才产出 `税小智-windows.zip`
 
 > 未签名版本首次打开可能被系统拦截；这是代码签名/公证问题，不是应用本身故障。

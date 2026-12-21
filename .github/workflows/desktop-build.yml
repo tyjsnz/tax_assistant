@@ -2,6 +2,12 @@ name: Build desktop installers
 
 on:
   workflow_dispatch:
+    inputs:
+      build_windows:
+        description: "同时构建 Windows 可执行程序（默认只构建 macOS arm64）"
+        required: false
+        default: false
+        type: boolean
   push:
     tags: ["v*"]
 
@@ -39,6 +45,8 @@ jobs:
           files: dist/税小智-macos.zip
 
   windows:
+    # 默认只构建 macOS arm64（macos-14）；Windows 仅手动触发并勾选 build_windows 时构建。
+    if: github.event_name == 'workflow_dispatch' && inputs.build_windows == true
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
