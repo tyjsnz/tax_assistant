@@ -273,6 +273,16 @@ def _render_new_employee_form() -> None:
                 "减除费用方式", PA.BASIC_DEDUCTION_CHOICES, index=0, key="payroll_new_deduction_choice"
             )
             qualified = st.checkbox("享受基本减除费用", value=True, key="payroll_new_qualified")
+            company_social_rate = st.number_input(
+                "单位社保费率（%）", min_value=0.0, max_value=100.0, step=0.1, format="%.2f",
+                value=0.0, key="payroll_new_company_social_rate",
+                help="单位承担部分；用于工资确认时自动计提单位社保。各地费率不同，按当地社保口径填写。",
+            )
+            company_housing_rate = st.number_input(
+                "单位公积金费率（%）", min_value=0.0, max_value=100.0, step=0.1, format="%.2f",
+                value=0.0, key="payroll_new_company_housing_rate",
+                help="单位承担部分；按当地公积金口径填写。",
+            )
             note = st.text_input("备注", key="payroll_new_note")
             st.caption("专项附加扣除按月计入累计预扣；大病医疗仅在年度汇算扣除。")
         special_values = _special_deduction_inputs("payroll_new_special", {})
@@ -301,6 +311,8 @@ def _render_new_employee_form() -> None:
         "special_deduction_json": _special_deduction_json_from_inputs(special_values),
         "deduction_choice": deduction_choice,
         "is_deduction_qualified": bool(qualified),
+        "company_social_rate": float(company_social_rate),
+        "company_housing_rate": float(company_housing_rate),
         "note": note.strip(),
     }
     try:
@@ -399,6 +411,14 @@ def _render_edit_employee_form(employees: Sequence[dict]) -> None:
                 value=bool(employee.get("is_deduction_qualified", True)),
                 key=f"payroll_edit_qualified_{employee_id}",
             )
+            company_social_rate = st.number_input(
+                "单位社保费率（%）", min_value=0.0, max_value=100.0, step=0.1, format="%.2f",
+                value=F.to_float(employee.get("company_social_rate")), key=f"payroll_edit_company_social_{employee_id}",
+            )
+            company_housing_rate = st.number_input(
+                "单位公积金费率（%）", min_value=0.0, max_value=100.0, step=0.1, format="%.2f",
+                value=F.to_float(employee.get("company_housing_rate")), key=f"payroll_edit_company_housing_{employee_id}",
+            )
             note = st.text_input(
                 "备注", value=str(employee.get("note") or ""), key=f"payroll_edit_note_{employee_id}"
             )
@@ -425,6 +445,8 @@ def _render_edit_employee_form(employees: Sequence[dict]) -> None:
         "special_deduction_json": _special_deduction_json_from_inputs(special_values),
         "deduction_choice": deduction_choice,
         "is_deduction_qualified": bool(qualified),
+        "company_social_rate": float(company_social_rate),
+        "company_housing_rate": float(company_housing_rate),
         "note": note.strip(),
     }
     try:

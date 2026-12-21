@@ -33,3 +33,14 @@ def test_deregistration_checks_all_history_not_just_current_quarter():
     assert check["status"] == "warn"
     assert "2025Q4" in check["detail"]
     assert "全部历史期间" in check["label"] or "历史" in check["label"]
+
+
+def test_deregistration_external_items_are_not_green():
+    checks = deregistration.health_checks()
+    keys = {item["key"] for item in checks}
+    for key in ("tax_arrears", "invoices_cancel", "social_arrears", "housing_fund", "disability_fund", "licenses"):
+        assert key in keys
+        item = next(item for item in checks if item["key"] == key)
+        assert item["external"] is True
+        assert item["status"] == "warn"
+        assert "需外部确认" in item["detail"]

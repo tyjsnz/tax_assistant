@@ -44,3 +44,13 @@ def test_statement_flags_estimate_and_respects_zero_cash():
     assert data2["cash_flow"]["ending"] == 0.0
     assert data2["closing"]["retained_plugged"] is True
     assert any("倒挤" in w for w in data2["warnings"])
+
+
+def test_statement_reconciles_open_items():
+    from ledger import open_items, store
+    open_items.create("应收", date="2026-09-01", counterparty="客户", amount=5000, invoice_no="AR-1")
+    data = fin_statement.build_statement("2026Q3")
+    assert data["open_items"]["ar"] == 5000
+    open_items.create("应付", date="2026-09-01", counterparty="供应商", amount=3000, invoice_no="AP-1")
+    data2 = fin_statement.build_statement("2026Q3")
+    assert data2["open_items"]["ap"] == 3000

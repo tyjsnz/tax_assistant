@@ -502,6 +502,20 @@ def _build_confirm_entries(period: str, rows: list[dict[str, Any]]) -> tuple[lis
     total_housing = round2(sum(round2(row.get("housing_fund")) for row in effective))
     total_tax = round2(sum(round2(row.get("tax_withheld")) for row in effective))
     net_total = round2(total_gross - total_social - total_housing - total_tax)
+    # 单位承担部分：按员工档案的缴费基数 × 单位费率计算；费率 0 视为未配置。
+    company_social = 0.0
+    company_housing = 0.0
+    for row in effective:
+        employee = employees_module.get_employee(_text(row.get("employee_id"))) or {}
+        try:
+            social_rate = float(employee.get("company_social_rate") or 0.0) / 100.0
+            housing_rate = float(employee.get("company_housing_rate") or 0.0) / 100.0
+            social_base = float(employee.get("social_insurance_base") or 0.0)
+            housing_base = float(employee.get("housing_fund_base") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        company_social = round2(company_social + round2(social_base * social_rate))
+        company_housing = round2(company_housing + round2(housing_base * housing_rate))
     totals = {
         "rows": len(effective),
         "gross": total_gross,
@@ -509,6 +523,9 @@ def _build_confirm_entries(period: str, rows: list[dict[str, Any]]) -> tuple[lis
         "housing": total_housing,
         "tax": total_tax,
         "net": net_total,
+        "company_social": company_social,
+        "company_housing": company_housing,
+        "employer_total": round2(company_social + company_housing),
     }
     if total_gross <= 0:
         return [], totals
@@ -556,6 +573,27 @@ def _build_confirm_entries(period: str, rows: list[dict[str, Any]]) -> tuple[lis
             "lines": payment_lines,
         },
     ]
+    if company_social > 0 or company_housing > 0:
+        employer_lines: list[dict[str, Any]] = []
+        if company_social > 0:
+            employer_lines.extend([
+                {"account": "管理费用—社会保险费", "direction": "借", "amount": company_social},
+                {"account": "应付职工薪酬—社会保险费", "direction": "贷", "amount": company_social},
+            ])
+        if company_housing > 0:
+            employer_lines.extend([
+                {"account": "管理费用—住房公积金", "direction": "借", "amount": company_housing},
+                {"account": "应付职工薪酬—住房公积金", "direction": "贷", "amount": company_housing},
+            ])
+        entries.append(
+            {
+                "date": entry_date,
+                "description": f"单位社保/公积金计提（{period}）",
+                "voucher_type": "计提",
+                "source_ref": reference,
+                "lines": employer_lines,
+            }
+        )
     return entries, totals
 
 
@@ -613,10 +651,16 @@ def confirm_period(
     else:
         warnings.append("本期无金额大于 0 的工资记录，未生成工资凭证。")
     if float(totals.get("gross") or 0) > 0:
-        warnings.append(
-            "工资凭证只包含个人代扣的社保/公积金和个税；单位承担的社保、公积金尚未入账。"
-            "请按社保/公积金缴费凭证另行计提（借：管理费用/研发支出，贷：应付职工薪酬/其他应付款），否则成本费用和负债会少计。"
-        )
+        if float(totals.get("employer_total") or 0) > 0:
+            warnings.append(
+                f"已按员工档案单位费率计提单位社保/公积金 {totals.get('employer_total'):.2f} 元；"
+                "请与社保/公积金缴费凭证核对，费率或基数错误时请修改员工档案后重新处理。"
+            )
+        else:
+            warnings.append(
+                "工资凭证只包含个人代扣的社保/公积金和个税；单位承担的社保、公积金尚未入账。"
+                "请到员工档案维护「单位社保费率/单位公积金费率」，或按缴费凭证另行计提（借：管理费用/研发支出，贷：应付职工薪酬/其他应付款）。"
+            )
 
     draft_count = sum(1 for row in rows if _text(row.get("status")) == "草稿")
     confirmed_rows: list[dict[str, Any]] = []

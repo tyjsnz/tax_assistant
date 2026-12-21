@@ -70,7 +70,9 @@ CONTRACT_FIELDS: list[Field] = [
     {"field": "contract_no", "label": "合同编号", "type": "text"},
     {"field": "counterparty", "label": "对方单位", "type": "text"},
     {"field": "contract_type", "label": "合同类型", "type": "select", "options": LA.CONTRACT_TYPES},
-    {"field": "amount", "label": "计税金额", "type": "money"},
+    {"field": "amount", "label": "合同金额", "type": "money"},
+    {"field": "price_basis", "label": "价格口径", "type": "select", "options": LA.CONTRACT_PRICE_BASES},
+    {"field": "vat_amount", "label": "其中增值税", "type": "money"},
     {"field": "is_rd_related", "label": "研发相关", "type": "bool"},
     {"field": "note", "label": "备注", "type": "text"},
 ]
@@ -708,12 +710,19 @@ def _contract_form() -> None:
         with col2:
             contract_type = st.selectbox("合同类型", LA.CONTRACT_TYPES, key="contract_form_type")
             amount = st.number_input(
-                "计税金额（元）", min_value=0.0, step=1000.0, format="%.2f", key="contract_form_amount"
+                "合同金额（元）", min_value=0.0, step=1000.0, format="%.2f", key="contract_form_amount"
+            )
+            price_basis = st.selectbox(
+                "价格口径（必须确认）", LA.CONTRACT_PRICE_BASES, index=0, key="contract_form_price_basis",
+                help="不含税：按金额计税；含税且未单列增值税：按含税金额计税；含税且已单列增值税：按金额−增值税计税。",
+            )
+            vat_amount = st.number_input(
+                "其中增值税（元，已单列时填）", min_value=0.0, step=100.0, format="%.2f", key="contract_form_vat_amount"
             )
             is_rd = st.checkbox("与研发相关", key="contract_form_is_rd")
         with col3:
             note = st.text_input("备注", key="contract_form_note")
-            st.caption("印花税按合同金额 × 税率 × 六税两费减半计算。")
+            st.caption("未确认价格口径的合同不计算印花税；营业账簿请用下方独立台账。")
         submitted = st.form_submit_button("保存合同", type="primary", width="stretch")
     if not submitted:
         return
@@ -728,6 +737,8 @@ def _contract_form() -> None:
                 "counterparty": counterparty,
                 "contract_type": contract_type,
                 "amount": amount,
+                "price_basis": price_basis,
+                "vat_amount": vat_amount,
                 "is_rd_related": is_rd,
                 "note": note,
             }
@@ -738,6 +749,45 @@ def _contract_form() -> None:
     cache.clear()
     _flash("合同已保存")
     st.rerun()
+
+
+def _stamp_books_section() -> None:
+    """营业账簿独立台账（P1-4）。"""
+    st.markdown("**营业账簿（实收资本 + 资本公积，独立于合同）**")
+    st.caption("营业账簿印花税 =（实收资本+资本公积）× 0.025% × 六税两费减半；请按年度登记。")
+    year = str(current_quarter())[:4]
+    books = LA.list_stamp_books(year)
+    with st.form("stamp_book_form", clear_on_submit=True):
+        c1, c2, c3, c4 = st.columns(4)
+        with c1:
+            book_year = st.text_input("年度", value=year, key="stamp_book_year")
+        with c2:
+            paid = st.number_input("实收资本（股本）", min_value=0.0, step=1000.0, format="%.2f", key="stamp_book_paid")
+        with c3:
+            reserve = st.number_input("资本公积", min_value=0.0, step=1000.0, format="%.2f", key="stamp_book_reserve")
+        with c4:
+            note = st.text_input("备注", key="stamp_book_note")
+        if st.form_submit_button("保存营业账簿", type="primary", width="content"):
+            try:
+                LA.add_stamp_book({"year": book_year, "paid_in_capital": paid, "capital_reserve": reserve, "note": note})
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"保存营业账簿失败：{exc}")
+            else:
+                cache.clear()
+                st.success("营业账簿已保存")
+                st.rerun()
+    if books:
+        for book in books:
+            cols = st.columns([2, 3, 3, 2])
+            cols[0].caption(f"{book.get('year')} 年")
+            cols[1].caption(f"实收资本 ¥{F.fmt_amount(book.get('paid_in_capital'))}")
+            cols[2].caption(f"资本公积 ¥{F.fmt_amount(book.get('capital_reserve'))}")
+            if cols[3].button("删除", key=f"stamp_book_del_{book.get('id')}"):
+                LA.delete_stamp_book(str(book.get("id")))
+                cache.clear()
+                st.rerun()
+    else:
+        st.caption("尚未登记营业账簿；如公司有实收资本/资本公积，请登记。")
 
 
 def _render_contracts() -> None:
@@ -752,7 +802,9 @@ def _render_contracts() -> None:
         rows = []
 
     try:
-        stamp = calc_stamp_tax(rows, period=current_quarter())
+        year_text = str(current_quarter())[:4]
+        stamp_books = LA.list_stamp_books(year_text)
+        stamp = calc_stamp_tax(rows, books=stamp_books, period=current_quarter())
     except Exception as exc:  # noqa: BLE001
         ui.failure("印花税试算失败。", exc)
         stamp = {}
@@ -777,6 +829,7 @@ def _render_contracts() -> None:
         )
 
     _contract_form()
+    _stamp_books_section()
 
     if rows:
         st.markdown("**合同明细**（可直接编辑、增删行）")

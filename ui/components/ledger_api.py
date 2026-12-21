@@ -41,6 +41,7 @@ INVOICE_TYPES = models.INVOICE_TYPES
 INCOME_CATEGORIES = models.INCOME_CATEGORIES
 EXPENSE_CATEGORIES = models.EXPENSE_CATEGORIES
 CONTRACT_TYPES = models.CONTRACT_TYPES
+CONTRACT_PRICE_BASES = models.CONTRACT_PRICE_BASES
 
 
 # =============================================================================
@@ -770,3 +771,34 @@ __all__ = [
     "current_period",
     "quarter_label",
 ]
+
+
+# =============================================================================
+# 营业账簿（印花税独立台账，P1-4）
+# =============================================================================
+def list_stamp_books(year: str | int | None = None) -> list[dict]:
+    rows = _table("stamp_books").read()
+    if year not in (None, ""):
+        rows = [row for row in rows if str(row.get("year") or "") == str(year)]
+    return sorted(rows, key=lambda row: str(row.get("year") or ""), reverse=True)
+
+
+def add_stamp_book(payload: dict) -> dict:
+    year = str(payload.get("year") or "").strip()
+    if len(year) != 4 or not year.isdigit():
+        raise ValueError("年度必须是 4 位年份，如 2026")
+    paid = round2(payload.get("paid_in_capital", 0.0))
+    reserve = round2(payload.get("capital_reserve", 0.0))
+    if paid < 0 or reserve < 0:
+        raise ValueError("实收资本、资本公积不能为负数")
+    if paid == 0 and reserve == 0:
+        raise ValueError("实收资本与资本公积不能同时为 0")
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    return _table("stamp_books").append({
+        "year": year, "paid_in_capital": paid, "capital_reserve": reserve,
+        "note": str(payload.get("note") or "").strip(), "created_at": now, "updated_at": now,
+    })
+
+
+def delete_stamp_book(record_id: str) -> bool:
+    return _table("stamp_books").delete(record_id)

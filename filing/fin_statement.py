@@ -14,9 +14,9 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 import config
-from engine import period_label
+from engine import period_label, round2
 from filing import fin_report
-from ledger import store
+from ledger import open_items, store
 from storage.export_paths import export_file
 
 TABLE = "financial_inputs"
@@ -202,6 +202,17 @@ def build_statement(period: str) -> dict[str, Any]:
     cash_flow = _cash_flow(quarter, row, computed)
     checks = _checklist(closing, opening, cash_flow, row, computed)
     warnings: list[str] = []
+    # P1-9：把报表应收/应付与应收应付登记做核对，避免两处余额各行其是。
+    try:
+        ar_open = round2(sum(float(i.get("amount") or 0) - float(i.get("settled_amount") or 0) for i in open_items.list_open_items(kind="应收")))
+        ap_open = round2(sum(float(i.get("amount") or 0) - float(i.get("settled_amount") or 0) for i in open_items.list_open_items(kind="应付")))
+    except Exception:  # noqa: BLE001
+        ar_open = ap_open = 0.0
+    if _has_inputs(row):
+        if abs(_money(row.get("ar_ending")) - ar_open) > 0.01:
+            warnings.append(f"报表应收账款 {_money(row.get('ar_ending')):.2f} 元与应收应付登记的未结应收 {ar_open:.2f} 元不一致，请核对。")
+        if abs(_money(row.get("ap_ending")) - ap_open) > 0.01:
+            warnings.append(f"报表应付账款 {_money(row.get('ap_ending')):.2f} 元与应收应付登记的未结应付 {ap_open:.2f} 元不一致，请核对。")
     if not _has_inputs(row):
         warnings.append("尚未录入期初/期末余额：资产负债表、现金流量表为台账估算，不能作为正式报表或申报表。")
     if closing.get("retained_plugged"):
@@ -226,6 +237,7 @@ def build_statement(period: str) -> dict[str, Any]:
             "现金流量表按银行流水方向和摘要关键词简化分类，内部转账、借款、设备投资等需人工核对。",
             "应收/应付余额来自手工录入，未自动与应收应付登记/银行流水勾稽；请会计复核。",
         ],
+        "open_items": {"ar": ar_open, "ap": ap_open},
         "is_estimate": not _has_inputs(row),
         "is_formal_statement": False,
         "disclaimer": config.DISCLAIMER,

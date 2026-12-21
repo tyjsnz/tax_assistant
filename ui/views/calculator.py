@@ -14,8 +14,10 @@ import streamlit as st
 
 import config
 from compliance import company_profile, real_estate_warning
+from engine.rd_deduction import assess_rd_eligibility
 from engine import (
     calc_corp_tax,
+    calc_iit_annual,
     invoice_tax,
     calc_rd_deduction,
     calc_stamp_tax,
@@ -482,6 +484,13 @@ def _render_rd() -> None:
         amortization_years = st.number_input(
             "无形资产摊销年限（年）", min_value=1, max_value=50, value=10, step=1, key="calc_rd_years"
         )
+    with st.expander("研发加计资格确认（必填；未确认不加计）", expanded=True):
+        rd_industry = st.text_input("所属行业", value=str(config.get_company().get("industry") or ""), key="calc_rd_industry")
+        rd_project = st.checkbox("已完成研发项目立项/决议，并有项目计划与人员安排", value=False, key="calc_rd_project")
+        rd_ledger = st.checkbox("已按研发项目设置辅助账，归集人员工时、材料、折旧等费用", value=False, key="calc_rd_ledger")
+        qualification = assess_rd_eligibility(industry=rd_industry, project_approved=rd_project, auxiliary_ledger=rd_ledger)
+        if not qualification["eligible"]:
+            st.warning("研发资格未确认：" + "；".join(qualification["reasons"]), icon="⚠️")
 
     try:
         result = calc_rd_deduction(
@@ -495,6 +504,7 @@ def _render_rd() -> None:
             amortization_years=int(amortization_years),
             period=period,
             project_name="研发项目",
+            qualification=qualification,
         )
     except Exception as exc:  # noqa: BLE001
         ui.failure("研发费用加计扣除计算失败，请检查输入。", exc)
@@ -503,8 +513,8 @@ def _render_rd() -> None:
     ui.metric_row(
         [
             {"label": "五项费用合计", "value": F.fmt_money(result.get("five_total"))},
-            {"label": "可加计扣除研发费用", "value": F.fmt_money(result.get("total_collectible"))},
-            {"label": "加计扣除额", "value": F.fmt_money(result.get("deduction_amount"))},
+            {"label": "归集研发费用", "value": F.fmt_money(result.get("total_collectible"))},
+            {"label": "本次加计扣除额", "value": F.fmt_money(result.get("deduction_amount"))},
             {"label": "其他费用限额", "value": F.fmt_money(result.get("other_cost_limit"))},
         ]
     )
@@ -639,6 +649,69 @@ def _render_stamp() -> None:
 # =============================================================================
 # 页面入口
 # =============================================================================
+def _render_iit_annual() -> None:
+    """个税综合所得年度汇算辅助（按单个人填写）。"""
+    ui.section(
+        "个税年度汇算辅助",
+        "按单个人测算年度综合所得应补/应退税额；不替代个人所得税 APP/电子税务局汇算。",
+    )
+    st.caption(
+        "本测算以工资薪金为主；劳务报酬、稿酬、特许权使用费需按税法口径换算后填入。"
+        "企业只负责预扣预缴，年度汇算由员工个人办理或委托办理。"
+    )
+    cols = st.columns(3)
+    with cols[0]:
+        annual_income = st.number_input("年度综合所得收入（元）", min_value=0.0, step=1000.0, format="%.2f", key="iit_annual_income")
+        social = st.number_input("年度个人三险一金（元）", min_value=0.0, step=1000.0, format="%.2f", key="iit_annual_social")
+    with cols[1]:
+        housing = st.number_input("年度个人公积金（元）", min_value=0.0, step=1000.0, format="%.2f", key="iit_annual_housing")
+        special = st.number_input("年度专项附加扣除（元）", min_value=0.0, step=1000.0, format="%.2f", key="iit_annual_special")
+    with cols[2]:
+        other = st.number_input("年度其他扣除（元）", min_value=0.0, step=1000.0, format="%.2f", key="iit_annual_other")
+        prepaid = st.number_input("年度已预扣/已缴个税（元）", min_value=0.0, step=100.0, format="%.2f", key="iit_annual_prepaid")
+    result = calc_iit_annual(
+        annual_income,
+        social_insurance=social,
+        housing_fund=housing,
+        special_additional=special,
+        other_deduction=other,
+        tax_prepaid=prepaid,
+        period="年度",
+    )
+    ui.metric_row(
+        [
+            {"label": "年度应纳税额", "value": F.fmt_money(result["tax_due"])},
+            {"label": "已预扣/已缴", "value": F.fmt_money(result["tax_prepaid"])},
+            {"label": "应补税额", "value": F.fmt_money(result["payable"])},
+            {"label": "应退税额", "value": F.fmt_money(result["refund"])},
+        ],
+        columns=4,
+    )
+    st.info(result["note"], icon="🧾")
+    for warning in result.get("warnings") or []:
+        st.warning(warning)
+    with st.container(border=True):
+        st.markdown("**计算明细**")
+        st.dataframe(
+            pd.DataFrame([
+                {"项目": "年度综合所得收入", "金额": F.fmt_money(result["annual_income"])},
+                {"项目": "基本减除费用", "金额": F.fmt_money(result["basic_deduction"])},
+                {"项目": "个人三险一金", "金额": F.fmt_money(result["social_insurance"])},
+                {"项目": "个人公积金", "金额": F.fmt_money(result["housing_fund"])},
+                {"项目": "专项附加扣除", "金额": F.fmt_money(result["special_additional"])},
+                {"项目": "其他扣除", "金额": F.fmt_money(result["other_deduction"])},
+                {"项目": "应纳税所得额", "金额": F.fmt_money(result["taxable_income"])},
+                {"项目": "适用税率", "金额": f"{result['applicable_rate'] * 100:.0f}%"},
+                {"项目": "速算扣除数", "金额": F.fmt_money(result["quick_deduction"])},
+                {"项目": "年度应纳税额", "金额": F.fmt_money(result["tax_due"])},
+            ]),
+            hide_index=True,
+            width="stretch",
+        )
+    st.caption(result["scope_note"])
+    st.caption("请以个人所得税 APP / 电子税务局的年度汇算结果为准；系统不自动提交退税/补税申请。")
+
+
 def _render_invoice_calculator() -> None:
     """按本次开票金额 + 本期已开票金额，估算累计税额和本次新增税额。"""
     st.caption(
@@ -788,7 +861,7 @@ def render() -> None:
         right_text=f"当前季度：{period_label(current_quarter())}",
     )
     explainers.basics()
-    tabs = st.tabs(["增值税及附加", "企业所得税", "研发费用加计", "印花税", "🧾 开票算税"])
+    tabs = st.tabs(["增值税及附加", "企业所得税", "研发费用加计", "印花税", "🧾 开票算税", "个税年度汇算"])
     with tabs[0]:
         _render_vat()
     with tabs[1]:
@@ -799,3 +872,5 @@ def render() -> None:
         _render_stamp()
     with tabs[4]:
         _render_invoice_calculator()
+    with tabs[5]:
+        _render_iit_annual()

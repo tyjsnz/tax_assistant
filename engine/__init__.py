@@ -37,6 +37,7 @@ from engine.disability_fund import (
     calc_disability_fund,
     get_disability_sources,
 )
+from engine.iit_annual import calc_iit_annual
 from engine.iit import (
     BASIC_DEDUCTION_PER_MONTH,
     IIT_RATE_TABLE,
@@ -130,6 +131,7 @@ __all__ = [
     "SETTLEMENT_SOURCES",
     "LOSS_CARRYFORWARD_YEARS",
     "calc_iit_withholding",
+    "calc_iit_annual",
     "calc_special_deduction",
     "get_iit_rate_table",
     "get_special_deduction_standards",

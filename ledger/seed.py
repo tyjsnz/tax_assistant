@@ -162,11 +162,11 @@ _RD_SPECS: list[dict[str, Any]] = [
 
 #: 合同台账（技术合同为主，用于印花税申报）
 _CONTRACT_SPECS: list[dict[str, Any]] = [
-    {"date": "2026-01-10", "contract_no": "YR-2026-001", "counterparty": "云图科技", "contract_type": "技术合同", "amount": 180000.0, "is_rd_related": True, "note": "技术开发（委托）合同，分阶段验收"},
-    {"date": "2026-03-05", "contract_no": "YR-2026-002", "counterparty": "昆明锐捷办公设备有限公司", "contract_type": "买卖合同", "amount": 18000.0, "is_rd_related": False, "note": "办公设备采购合同"},
-    {"date": "2026-04-08", "contract_no": "YR-2026-003", "counterparty": "滇南数据", "contract_type": "技术合同", "amount": 120000.0, "is_rd_related": True, "note": "数据治理技术服务合同"},
-    {"date": "2026-07-15", "contract_no": "YR-2026-004", "counterparty": "昆明智联", "contract_type": "技术合同", "amount": 90000.0, "is_rd_related": False, "note": "系统运维技术服务合同"},
-    {"date": "2026-10-09", "contract_no": "YR-2026-005", "counterparty": "云南远卓", "contract_type": "技术合同", "amount": 60000.0, "is_rd_related": True, "note": "软件定制开发合同"},
+    {"date": "2026-01-10", "contract_no": "YR-2026-001", "price_basis": "不含税", "counterparty": "云图科技", "contract_type": "技术合同", "amount": 180000.0, "is_rd_related": True, "note": "技术开发（委托）合同，分阶段验收"},
+    {"date": "2026-03-05", "contract_no": "YR-2026-002", "price_basis": "不含税", "counterparty": "昆明锐捷办公设备有限公司", "contract_type": "买卖合同", "amount": 18000.0, "is_rd_related": False, "note": "办公设备采购合同"},
+    {"date": "2026-04-08", "contract_no": "YR-2026-003", "price_basis": "不含税", "counterparty": "滇南数据", "contract_type": "技术合同", "amount": 120000.0, "is_rd_related": True, "note": "数据治理技术服务合同"},
+    {"date": "2026-07-15", "contract_no": "YR-2026-004", "price_basis": "不含税", "counterparty": "昆明智联", "contract_type": "技术合同", "amount": 90000.0, "is_rd_related": False, "note": "系统运维技术服务合同"},
+    {"date": "2026-10-09", "contract_no": "YR-2026-005", "price_basis": "不含税", "counterparty": "云南远卓", "contract_type": "技术合同", "amount": 60000.0, "is_rd_related": True, "note": "软件定制开发合同"},
 ]
 
 

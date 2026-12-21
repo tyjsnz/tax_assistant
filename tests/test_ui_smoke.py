@@ -820,3 +820,20 @@ def test_business_analysis_page_renders() -> None:
     _goto(at, "📊 经营分析")
     _assert_clean(at, "经营分析")
     assert at.button(key="analysis_export")
+
+
+def test_iit_annual_tab_renders() -> None:
+    at = _new_app()
+    _goto(at, "🧮 算税工作台")
+    _assert_clean(at, "个税年度汇算")
+    labels = [tab.label for tab in at.tabs]
+    assert any("个税年度汇算" in label for label in labels)
+
+
+def test_ingest_matching_risk_prompt() -> None:
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据匹配风险")
+    text = "\n".join(str(item.value) for item in at.warning)
+    assert "真伪" in text
+    assert "部分收款" in text

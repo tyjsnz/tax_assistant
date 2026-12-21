@@ -17,6 +17,39 @@ DISCLAIMER = config.DISCLAIMER
 
 DATE_FMT = "%Y-%m-%d"
 
+#: 国务院办公厅 2026 / 2027 年部分节假日安排（国办发明电〔2025〕7号、〔2026〕10号）
+#: 仅列全体公民放假的日期；调休上班日单列，避免周末上班日被错误顺延。
+HOLIDAYS: dict[int, tuple[str, ...]] = {
+    2026: (
+        "2026-01-01", "2026-01-02", "2026-01-03",
+        "2026-02-15", "2026-02-16", "2026-02-17", "2026-02-18", "2026-02-19",
+        "2026-02-20", "2026-02-21", "2026-02-22", "2026-02-23",
+        "2026-04-04", "2026-04-05", "2026-04-06",
+        "2026-05-01", "2026-05-02", "2026-05-03", "2026-05-04", "2026-05-05",
+        "2026-06-19", "2026-06-20", "2026-06-21",
+        "2026-09-25", "2026-09-26", "2026-09-27",
+        "2026-10-01", "2026-10-02", "2026-10-03", "2026-10-04", "2026-10-05", "2026-10-06", "2026-10-07",
+    ),
+    2027: (
+        "2027-01-01", "2027-01-02", "2027-01-03",
+        "2027-02-05", "2027-02-06", "2027-02-07", "2027-02-08", "2027-02-09",
+        "2027-02-10", "2027-02-11", "2027-02-12", "2027-02-13",
+        "2027-04-03", "2027-04-04", "2027-04-05",
+        "2027-05-01", "2027-05-02", "2027-05-03", "2027-05-04", "2027-05-05",
+        "2027-06-09", "2027-09-15",
+        "2027-10-01", "2027-10-02", "2027-10-03", "2027-10-04", "2027-10-05", "2027-10-06", "2027-10-07",
+    ),
+}
+MAKEUP_WORKDAYS: dict[int, tuple[str, ...]] = {
+    2026: ("2026-01-04", "2026-02-14", "2026-02-28", "2026-05-09", "2026-09-20", "2026-10-10"),
+    2027: ("2027-01-31", "2027-02-14", "2027-05-08", "2027-09-26", "2027-10-09"),
+}
+HOLIDAY_SOURCE = {
+    2026: "国办发明电〔2025〕7号（2026年部分节假日安排）",
+    2027: "国办发明电〔2026〕10号（2027年部分节假日安排）",
+}
+
+
 
 # =============================================================================
 # 期间换算
@@ -137,9 +170,14 @@ def format_date_cn(value: date | str | None) -> str:
     return f"{day.year}年{day.month}月{day.day}日"
 
 
-def shift_to_workday(day: date) -> date:
-    """把截止日顺延到最近的工作日（周末顺延，法定节假日请以税局公告为准）。"""
-    while day.weekday() >= 5:
+def shift_to_workday(day: date, *, year: int | None = None) -> date:
+    """把截止日顺延到最近的工作日（周末 + 已配置的法定节假日；调休上班日不顺延）。"""
+    y = int(year or day.year)
+    holidays = set(HOLIDAYS.get(y, ())) | set(HOLIDAYS.get(y + 1, ()))
+    workdays = set(MAKEUP_WORKDAYS.get(y, ())) | set(MAKEUP_WORKDAYS.get(y + 1, ()))
+    while day.weekday() >= 5 or day.isoformat() in holidays:
+        if day.isoformat() in workdays:
+            break
         day += timedelta(days=1)
     return day
 
@@ -174,8 +212,9 @@ def filing_deadlines(year: int) -> list[dict[str, Any]]:
                 nominal = date(year, month, day)
             except ValueError:
                 nominal = date(year, month, calendar.monthrange(year, month)[1])
-            due = shift_to_workday(nominal)
+            due = shift_to_workday(nominal, year=year)
             tax_period = _tax_period_for(key, nominal)
+            configured = year in HOLIDAYS
             months_cn = "、".join(f"{m}月" for m in spec["months"][:4]) if key.endswith("quarterly") else f"{month}月"
             description = f"{spec['name']}（税款所属期：{period_label(tax_period) if tax_period else '—'}）"
             if spec.get("note"):
@@ -193,8 +232,14 @@ def filing_deadlines(year: int) -> list[dict[str, Any]]:
                     "months_cn": months_cn,
                     "note": spec.get("note", ""),
                     "description": description,
-                    "holiday_adjusted": False,
-                    "calendar_warning": "当前仅按周末顺延，未自动处理法定节假日；请以主管税务机关年度申报日历公告为准。",
+                    "holiday_adjusted": due != nominal,
+                    "holiday_table_configured": configured,
+                    "holiday_source": HOLIDAY_SOURCE.get(year, ""),
+                    "calendar_warning": (
+                        f"已按 {HOLIDAY_SOURCE.get(year)} 安排及周末顺延；税局另有公告的，以主管税务机关公告为准。"
+                        if configured else
+                        "当前仅按周末顺延，未配置该年度法定节假日表；请以主管税务机关年度申报日历公告为准。"
+                    ),
                     "disclaimer": DISCLAIMER,
                 }
             )

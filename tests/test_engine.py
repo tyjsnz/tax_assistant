@@ -371,7 +371,7 @@ class TestRDDeduction:
 # =============================================================================
 class TestStampTax:
     def test_tech_contract_halved(self):
-        result = calc_stamp_tax([{"contract_type": "技术合同", "amount": 100000}], period="2026Q1")
+        result = calc_stamp_tax([{"contract_type": "技术合同", "amount": 100000, "price_basis": "不含税"}], period="2026Q1")
         # 100,000 × 0.3‰ = 30 → 减半 15
         assert result["total_before_discount"] == pytest.approx(30.0)
         assert result["discount_amount"] == pytest.approx(15.0)
@@ -380,9 +380,9 @@ class TestStampTax:
     def test_multiple_types(self):
         result = calc_stamp_tax(
             [
-                {"contract_type": "技术合同", "amount": 100000, "counterparty": "云图科技"},
-                {"contract_type": "买卖合同", "amount": 50000},
-                {"contract_type": "租赁合同", "amount": 120000},
+                {"contract_type": "技术合同", "amount": 100000, "counterparty": "云图科技", "price_basis": "不含税"},
+                {"contract_type": "买卖合同", "amount": 50000, "price_basis": "不含税"},
+                {"contract_type": "租赁合同", "amount": 120000, "price_basis": "不含税"},
             ],
             period="2026Q1",
         )
@@ -391,7 +391,7 @@ class TestStampTax:
         assert result["total_payable"] == pytest.approx((30 + 15 + 120) * 0.5)
 
     def test_unknown_type_warns(self):
-        result = calc_stamp_tax([{"contract_type": "外星合同", "amount": 1000}], period="2026Q1")
+        result = calc_stamp_tax([{"contract_type": "外星合同", "amount": 1000, "price_basis": "不含税"}], period="2026Q1")
         assert result["total_payable"] == 0
         assert any("未知合同类型" in warning for warning in result["warnings"])
 
@@ -401,7 +401,7 @@ class TestStampTax:
         assert "无合同" in result["note"]
 
     def test_not_small_scale_no_discount(self):
-        result = calc_stamp_tax([{"contract_type": "技术合同", "amount": 100000}], small_scale=False, period="2026Q1")
+        result = calc_stamp_tax([{"contract_type": "技术合同", "amount": 100000, "price_basis": "不含税"}], small_scale=False, period="2026Q1")
         assert result["total_payable"] == pytest.approx(30.0)
 
 
@@ -536,13 +536,24 @@ class TestPolicyParams:
         assert "2026年第10号" in policy_basis_text("2026Q1", applies_to="vat")
 
 
-def test_stamp_new_contract_types_and_books_warning():
+def test_stamp_price_basis_and_books_ledger():
     result = calc_stamp_tax(
-        [{"contract_type": "承揽合同", "amount": 100000}, {"contract_type": "营业账簿", "amount": 500000}],
+        [{"contract_type": "承揽合同", "amount": 100000, "price_basis": "不含税"}],
+        books=[{"year": "2026", "paid_in_capital": 500000, "capital_reserve": 0}],
         period="2026Q1",
     )
     assert len(result["items"]) == 2
-    assert any("实收资本" in warning and "资本公积" in warning for warning in result["warnings"])
+    assert result["contract_count"] == 1 and result["book_count"] == 1
+    book = result["book_items"][0]
+    assert book["amount"] == pytest.approx(500000.0)
+    assert book["tax_payable"] == pytest.approx(500000 * 0.00025 * 0.5)
+    # 未确认价格口径的合同不得计算。
+    unconfirmed = calc_stamp_tax([{"contract_type": "技术合同", "amount": 100000}], period="2026Q1")
+    assert unconfirmed["total_payable"] == 0
+    assert any("未确认价格口径" in warning for warning in unconfirmed["warnings"])
+    # 含税且已单列增值税：按金额−增值税。
+    exclusive = calc_stamp_tax([{"contract_type": "技术合同", "amount": 106000, "vat_amount": 6000, "price_basis": "含税且已单列增值税"}], period="2026Q1")
+    assert exclusive["total_amount"] == pytest.approx(100000.0)
 
 
 def test_rd_review_categories_warn_not_auto_eligible():
@@ -555,9 +566,32 @@ def test_rd_review_categories_warn_not_auto_eligible():
     assert any("需逐笔确认" in warning for warning in result["warnings"])
 
 
-def test_calendar_deadline_warns_holiday_not_adjusted():
-    from engine.tax_calendar import filing_deadlines
+def test_calendar_holiday_2026_shift_and_warning():
+    from datetime import date
+    from engine.tax_calendar import filing_deadlines, shift_to_workday
+    # 2026 春节 2/15-2/23；2/14 调休上班；个人所得税 2 月截止顺延到 2/24。
+    assert shift_to_workday(date(2026, 2, 15), year=2026) == date(2026, 2, 24)
+    assert shift_to_workday(date(2026, 2, 14), year=2026) == date(2026, 2, 14)
     items = filing_deadlines(2026)
-    assert items
-    assert all(item.get("holiday_adjusted") is False for item in items)
-    assert any("法定节假日" in item.get("calendar_warning", "") for item in items)
+    feb = next(item for item in items if item["key"] == "personal_tax_monthly" and item["tax_period"] == "2026-01")
+    assert feb["due_date"] == "2026-02-24"
+    assert feb["holiday_adjusted"] is True
+    assert "国办发明电" in feb["calendar_warning"]
+    # 未配置年份仍需提示未自动处理节假日。
+    old = next(item for item in filing_deadlines(2025) if item["key"] == "personal_tax_monthly")
+    assert old["holiday_table_configured"] is False
+    assert "未配置" in old["calendar_warning"]
+
+
+def test_rd_qualification_negative_industry_and_unconfirmed():
+    from engine.rd_deduction import assess_rd_eligibility
+    bad = assess_rd_eligibility(industry="房地产", project_approved=True, auxiliary_ledger=True)
+    assert bad["eligible"] is False
+    assert any("负面清单" in reason for reason in bad["reasons"])
+    good = assess_rd_eligibility(industry="软件和信息技术服务业", project_approved=True, auxiliary_ledger=True)
+    assert good["eligible"] is True
+    unconfirmed = calc_rd_deduction(personnel_cost=10000, qualification=assess_rd_eligibility(industry="软件", project_approved=False, auxiliary_ledger=False))
+    assert unconfirmed["deduction_amount"] == 0.0
+    assert unconfirmed["deduction_eligible"] is False
+    confirmed = calc_rd_deduction(personnel_cost=10000, qualification=good)
+    assert confirmed["deduction_amount"] == pytest.approx(10000.0)

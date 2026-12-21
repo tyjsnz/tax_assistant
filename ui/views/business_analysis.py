@@ -48,16 +48,17 @@ def render() -> None:
         if data["project_rows"]:
             frame = pd.DataFrame([
                 {"项目": row["project"], "收入（不含税）": row["revenue"], "直接费用": row["cost"],
-                 "项目利润": row["profit"], "收入笔数": row["income_count"], "费用笔数": row["expense_count"]}
+                 "项目利润（未分摊公共费用）": row["profit"], "收入笔数": row["income_count"], "费用笔数": row["expense_count"]}
                 for row in data["project_rows"]
             ])
             st.dataframe(frame, hide_index=True, width="stretch", column_config={
                 "收入（不含税）": st.column_config.NumberColumn(format="¥%.2f"),
                 "直接费用": st.column_config.NumberColumn(format="¥%.2f"),
-                "项目利润": st.column_config.NumberColumn(format="¥%.2f"),
+                "项目利润（未分摊公共费用）": st.column_config.NumberColumn(format="¥%.2f"),
             })
         else:
             st.info("本期还没有带项目标签的收入/费用。")
+        st.caption(f"未分摊公共费用：¥{data.get('public_expense', 0):,.2f}；项目利润只扣同项目直接费用，不等于公司净利润。")
         with st.expander("口径说明", expanded=False):
             for note in data["notes"]:
                 st.markdown(f"- {note}")

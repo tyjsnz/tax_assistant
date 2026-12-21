@@ -183,3 +183,15 @@ def test_serious_illness_15000_threshold():
 def test_one_time_60000_warns_eligibility():
     result = calc_iit_withholding(100_000, months_declared=3, one_time_basic_deduction=True)
     assert any("一次性 60,000" in warning or "6 万元" in warning for warning in result["warnings"])
+
+
+def test_annual_iit_reconciliation():
+    from engine import calc_iit_annual
+    result = calc_iit_annual(100000, tax_prepaid=1000)
+    assert result["taxable_income"] == pytest.approx(40000.0)
+    assert result["tax_due"] == pytest.approx(1480.0)
+    assert result["payable"] == pytest.approx(480.0)
+    assert result["refund"] == 0.0
+    refund = calc_iit_annual(100000, tax_prepaid=2000)
+    assert refund["refund"] == pytest.approx(520.0)
+    assert refund["payable"] == 0.0

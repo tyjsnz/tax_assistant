@@ -115,6 +115,9 @@ def render() -> None:
         st.error(f"生成报表失败：{exc}")
         theme.disclaimer()
         return
+    open_summary = data.get("open_items") or {}
+    if open_summary.get("ar") or open_summary.get("ap"):
+        st.caption(f"应收应付登记未结：应收 ¥{open_summary.get('ar', 0):,.2f} · 应付 ¥{open_summary.get('ap', 0):,.2f}（请在录入余额时与报表核对）")
     for warning in data.get("warnings") or []:
         st.warning(warning, icon="⚠️")
     _render_statement(period, data)

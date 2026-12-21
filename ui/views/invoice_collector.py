@@ -418,6 +418,7 @@ def _render_reconcile() -> None:
         "回答两个问题：这张发票之前是不是已经做账了？补录/导入时是不是重复了？"
         "系统按发票号码、发票池状态和收入/费用台账交叉核对，不访问电子税务局。"
     )
+    st.warning("本系统不做税局发票真伪查验；请到全国增值税发票查验平台核验。自动匹配仅支持全额匹配，部分收款/付款请用应收应付登记。", icon="⚠️")
     try:
         result = invoice_reconcile.reconcile()
     except Exception as exc:  # noqa: BLE001

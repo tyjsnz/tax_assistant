@@ -98,6 +98,7 @@ def build_analysis(range_key: str = "本季度", today: date | None = None) -> d
         "revenue_inclusive": revenue_inclusive,
         "expense": expense_total,
         "profit": profit,
+        "public_expense": round2(expense_total - sum(float(row.get("cost") or 0) for row in project_rows)),
         "project_rows": project_rows,
         "customer_rows": customer_rows,
         "cash": {

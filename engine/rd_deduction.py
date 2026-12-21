@@ -57,6 +57,38 @@ RD_EXCLUDED_CATEGORIES: tuple[str, ...] = ("房租",)
 #: 需要人工确认“是否属于研发活动、是否符合其他相关费用范围”的费用类别
 RD_REVIEW_CATEGORIES: tuple[str, ...] = ("办公", "差旅", "其他", "软件订阅")
 
+#: 研发费用加计扣除的行业负面清单（按现行政策口径；以主管税务机关最新目录为准）
+RD_NEGATIVE_INDUSTRIES: tuple[str, ...] = (
+    "烟草", "住宿和餐饮", "批发和零售", "房地产", "租赁和商务服务", "娱乐",
+)
+
+
+def assess_rd_eligibility(
+    *,
+    industry: str = "",
+    project_approved: bool = False,
+    auxiliary_ledger: bool = False,
+) -> dict[str, Any]:
+    """研发加计资格问卷（P1-6）。未确认资格时不得直接加计。"""
+    text = str(industry or "").strip()
+    reasons: list[str] = []
+    if not text:
+        reasons.append("未填写所属行业，无法判断是否属于负面清单")
+    if any(word in text for word in RD_NEGATIVE_INDUSTRIES):
+        reasons.append(f"所属行业「{text}」可能属于研发加计负面清单")
+    if not project_approved:
+        reasons.append("未确认研发项目立项/决议")
+    if not auxiliary_ledger:
+        reasons.append("未确认按项目设置研发辅助账、归集人员工时与费用")
+    return {
+        "eligible": not reasons,
+        "industry": text,
+        "project_approved": bool(project_approved),
+        "auxiliary_ledger": bool(auxiliary_ledger),
+        "reasons": reasons,
+        "note": "研发费用加计扣除需同时满足：非负面清单行业、研发项目立项、按项目设置辅助账并准确归集；最终以主管税务机关口径为准。",
+    }
+
 
 def calc_rd_deduction(
     personnel_cost: float = 0.0,
@@ -70,6 +102,7 @@ def calc_rd_deduction(
     amortization_years: int | None = None,
     period: str = "",
     project_name: str = "",
+    qualification: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """计算研发费用归集额与加计扣除额。
 
@@ -116,7 +149,14 @@ def calc_rd_deduction(
     years = int(amortization_years or params["rd_intangible_amortization_years"])
     years = max(years, 1)
 
-    if formed_intangible:
+    qualified = bool((qualification or {}).get("eligible", True))
+    if qualification is not None and not qualified:
+        reasons = "；".join(qualification.get("reasons") or [])
+        warnings.append(f"研发加计资格未确认/不符合：{reasons}。本次不加计扣除，只展示归集金额。")
+        deduction_amount = round2(0.0)
+        annual_amortization = round2(0.0)
+        note = "研发加计资格未确认，deduction_amount 已按 0 处理；请先完成行业/立项/辅助账确认。"
+    elif formed_intangible:
         annual_amortization = round2(Decimal(str(total_collectible)) / Decimal(years))
         deduction_amount = round2(Decimal(str(annual_amortization)) * Decimal(str(ratio)))
         note = (
@@ -150,6 +190,8 @@ def calc_rd_deduction(
         "deduction_ratio": ratio,
         "deduction_amount": deduction_amount,
         "formed_intangible": bool(formed_intangible),
+        "qualification": qualification,
+        "deduction_eligible": qualified,
         "intangible_cost": total_collectible if formed_intangible else 0.0,
         "amortization_years": years if formed_intangible else None,
         "annual_amortization": annual_amortization if formed_intangible else 0.0,
@@ -168,6 +210,7 @@ def aggregate_rd_expenses(
     period: str = "",
     formed_intangible: bool = False,
     include_unmarked: bool = False,
+    qualification: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """从费用台账自动归集研发费用并计算加计扣除额。
 
@@ -220,6 +263,7 @@ def aggregate_rd_expenses(
         formed_intangible=formed_intangible,
         period=period,
         project_name=project_name,
+        qualification=qualification,
     )
     result["detail"] = detail
     result["skipped"] = skipped

@@ -533,3 +533,18 @@ def test_guide_uses_company_region_not_hardcoded_yunnan(monkeypatch):
     text = "\n".join(steps)
     assert "广东省电子税务局" in text
     assert "云南省电子税务局" not in text
+
+
+def test_stamp_return_includes_independent_book_ledger(demo_data):
+    from ledger import store
+
+    before = build_stamp_return("2026Q1")
+    store.table("stamp_books").append({
+        "year": "2026", "paid_in_capital": 500000, "capital_reserve": 100000, "note": "测试营业账簿",
+    })
+    bundle = build_stamp_return("2026Q1")
+    assert bundle["totals"]["book_count"] == 1
+    assert bundle["totals"]["book_tax"] == pytest.approx(600000 * 0.00025 * 0.5)
+    assert bundle["totals"]["total_payable"] == pytest.approx(before["totals"]["total_payable"] + 75.0)
+    assert bundle["summary"]["level"] == "PASS"
+    assert any("营业账簿" in str(section.get("title", "")) or any("营业账簿" in str(line.get("name", "")) for line in section.get("lines", [])) for section in bundle["sections"])

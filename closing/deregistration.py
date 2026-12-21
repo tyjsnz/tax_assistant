@@ -237,6 +237,24 @@ def health_checks() -> list[dict[str, Any]]:
     except Exception:  # noqa: BLE001
         add("backup", "账套备份", False, "备份数据不可读", "settings")
 
+    # P1-7：这些事项无法从本地账套确认，必须到外部系统核对；不能给绿色通过。
+    external_items = [
+        ("tax_arrears", "历史欠税、滞纳金、罚款", "电子税务局清税申报/完税凭证", "filing"),
+        ("invoices_cancel", "发票缴销、税控设备/数电票注销", "电子税务局发票缴销", "collector"),
+        ("social_arrears", "社保欠费、停保/注销", "社保费客户端/电子税务局", "payroll"),
+        ("housing_fund", "住房公积金停缴/注销", "当地公积金中心", "payroll"),
+        ("disability_fund", "残疾人就业保障金", "电子税务局/残联", "settlement"),
+        ("licenses", "许可证/资质、海关/出口退税、分支机构、股权/不动产处置", "对应主管部门/市场监管/海关", "deregistration"),
+    ]
+    for key, label, channel, page in external_items:
+        items.append({
+            "key": key,
+            "label": label,
+            "status": "warn",
+            "detail": f"需外部确认：请到「{channel}」核对并留存回执；本地账套无法确认。",
+            "page": page,
+            "external": True,
+        })
     return items
 
 

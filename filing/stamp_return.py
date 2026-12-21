@@ -15,6 +15,7 @@ import config
 from engine import calc_stamp_tax, period_label, round2, yuan
 from ledger.audit import log_calculation
 from ledger.reports import list_contracts, normalize_quarter, period_bounds
+from ledger.store import table
 from filing.guide import build_guide
 from filing.validator import validate_bundle
 
@@ -79,7 +80,9 @@ def _compute(period: Any) -> dict[str, Any]:
     quarter = normalize_quarter(period)
     text, start, end = period_bounds(quarter)
     contracts = list_contracts(start=start, end=end)
-    calc = calc_stamp_tax(contracts, period=quarter)
+    year = str(quarter)[:4]
+    books = [row for row in table("stamp_books").read() if str(row.get("year") or "") == year]
+    calc = calc_stamp_tax(contracts, books=books, period=quarter)
     groups = _group_by_type(calc.get("items") or [])
     return {
         "period": quarter,
@@ -94,7 +97,9 @@ def _compute(period: Any) -> dict[str, Any]:
             "total_before_discount": round2(calc["total_before_discount"]),
             "discount_amount": round2(calc["discount_amount"]),
             "total_payable": round2(calc["total_payable"]),
-            "contract_count": len(calc.get("items") or []),
+            "contract_count": int(calc.get("contract_count") or 0),
+            "book_count": int(calc.get("book_count") or 0),
+            "book_tax": round2(sum(float(item.get("tax_payable") or 0) for item in calc.get("book_items") or [])),
         },
     }
 
@@ -102,7 +107,7 @@ def _compute(period: Any) -> dict[str, Any]:
 def _summary_lines(computed: dict[str, Any]) -> list[dict[str, Any]]:
     calc = computed["calc"]
     return [
-        _line("1", "计税金额合计", calc["total_amount"], f"合同台账 {len(calc.get('items') or [])} 份", "按合同类型汇总计税金额"),
+        _line("1", "计税金额合计", calc["total_amount"], f"合同 {calc.get('contract_count', 0)} 份 + 营业账簿 {calc.get('book_count', 0)} 条", "按合同类型/营业账簿汇总计税金额"),
         _line("2", "减免前应纳税额", calc["total_before_discount"], "各合同计税金额 × 适用税率", "技术合同/买卖合同 0.3‰，租赁合同 1‰ 等"),
         _line("3", "减免税额", calc["discount_amount"], "六税两费减半征收（小规模纳税人）", "减免比例 50%"),
         _line("4", "本期应补（退）税额", calc["total_payable"], "减免前应纳税额 - 减免税额", "本期应缴纳印花税", highlight=True),
@@ -182,6 +187,7 @@ def build_stamp_return(period: Any) -> dict[str, Any]:
         computed["period"],
         {
             "contract_count": expected["contract_count"],
+            "book_count": expected["book_count"],
             "total_amount": expected["total_amount"],
             "small_scale": calc["small_scale"],
         },

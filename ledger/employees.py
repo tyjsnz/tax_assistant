@@ -34,6 +34,8 @@ _FIELD_DEFAULTS: dict[str, Any] = {
     "status": "在职",
     "social_insurance_base": 0.0,
     "housing_fund_base": 0.0,
+    "company_social_rate": 0.0,
+    "company_housing_rate": 0.0,
     "special_deduction_json": {},
     "deduction_choice": "累计预扣",
     "is_deduction_qualified": True,
@@ -164,6 +166,8 @@ def _build_record(payload: dict[str, Any], *, base: dict[str, Any] | None = None
         "status": status,
         "social_insurance_base": _money(source.get("social_insurance_base"), "社保缴费基数"),
         "housing_fund_base": _money(source.get("housing_fund_base"), "公积金缴费基数"),
+        "company_social_rate": _money(source.get("company_social_rate"), "单位社保费率"),
+        "company_housing_rate": _money(source.get("company_housing_rate"), "单位公积金费率"),
         "special_deduction_json": _special_deduction_dict(source.get("special_deduction_json")),
         "deduction_choice": _enum(
             source.get("deduction_choice"), models.BASIC_DEDUCTION_CHOICES, "累计预扣", "减除费用方式"

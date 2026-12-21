@@ -51,13 +51,27 @@ EXPENSE_CATEGORIES: tuple[str, ...] = (
 
 CONTRACT_TYPES: tuple[str, ...] = (
     "买卖合同",
+    "承揽合同",
     "技术合同",
     "建设工程合同",
     "运输合同",
     "借款合同",
     "租赁合同",
+    "保管合同",
+    "仓储合同",
+    "财产保险合同",
     "产权转移书据",
+    "土地使用权出让书据",
+    "股权转让书据",
+    "商标专用权、著作权、专利权、专有技术使用权转让书据",
     "营业账簿",
+)
+
+CONTRACT_PRICE_BASES: tuple[str, ...] = (
+    "未确认",
+    "不含税",
+    "含税且未单列增值税",
+    "含税且已单列增值税",
 )
 
 FILING_STATUSES: tuple[str, ...] = ("草稿", "已确认", "已申报")
@@ -339,6 +353,21 @@ TABLE_DEFS: dict[str, dict[str, Any]] = {
             _col("created_at", "str", "创建时间"),
         ],
     },
+    # 营业账簿台账（印花税，独立于合同：实收资本+资本公积）
+    "stamp_books": {
+        "file": "stamp_books.csv",
+        "prefix": "SBK",
+        "label": "营业账簿",
+        "columns": [
+            _col("id", "id", "编号"),
+            _col("year", "str", "年度"),
+            _col("paid_in_capital", "money", "实收资本（股本）"),
+            _col("capital_reserve", "money", "资本公积"),
+            _col("note", "str", "备注"),
+            _col("created_at", "str", "创建时间"),
+            _col("updated_at", "str", "更新时间"),
+        ],
+    },
     # 合同 / 印花税台账
     "contracts": {
         "file": "contracts.csv",
@@ -350,7 +379,9 @@ TABLE_DEFS: dict[str, dict[str, Any]] = {
             _col("contract_no", "str", "合同编号"),
             _col("counterparty", "str", "对方单位"),
             _col("contract_type", "str", "合同类型"),
-            _col("amount", "money", "计税金额"),
+            _col("amount", "money", "合同金额"),
+            _col("price_basis", "str", "价格口径"),
+            _col("vat_amount", "money", "其中增值税"),
             _col("is_rd_related", "bool", "研发相关"),
             _col("note", "str", "备注"),
             _col("created_at", "str", "创建时间"),
@@ -448,6 +479,8 @@ TABLE_DEFS: dict[str, dict[str, Any]] = {
             _col("status", "str", "状态"),
             _col("social_insurance_base", "money", "社保缴费基数"),
             _col("housing_fund_base", "money", "公积金缴费基数"),
+            _col("company_social_rate", "money", "单位社保费率(%)"),
+            _col("company_housing_rate", "money", "单位公积金费率(%)"),
             _col("special_deduction_json", "json", "专项附加扣除明细"),
             _col("deduction_choice", "str", "减除费用方式"),
             _col("is_deduction_qualified", "bool", "是否扣除减除费用"),
@@ -879,6 +912,8 @@ def normalize_contract(payload: dict[str, Any]) -> dict[str, Any]:
         "counterparty": str(payload.get("counterparty") or "").strip(),
         "contract_type": _one_of(payload.get("contract_type"), CONTRACT_TYPES, "技术合同", "合同类型"),
         "amount": money(payload.get("amount")),
+        "price_basis": _one_of(payload.get("price_basis"), CONTRACT_PRICE_BASES, "未确认", "价格口径"),
+        "vat_amount": money(payload.get("vat_amount")),
         "is_rd_related": parse_bool(payload.get("is_rd_related")),
         "note": str(payload.get("note") or "").strip(),
     }

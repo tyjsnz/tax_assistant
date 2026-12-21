@@ -610,3 +610,23 @@ def test_confirm_idempotent_and_delete_entries():
     deleted = payroll.delete_payroll_entries("2026-06")
     assert deleted["deleted"] == 2
     assert payroll.list_payroll("2026-06")[0]["status"] == "草稿"
+
+
+def test_confirm_employer_social_and_housing_entries():
+    employee = _add_employee({
+        "name": "单位社保测试", "employee_no": "EMP-SOC-1",
+        "company_social_rate": 10.0, "company_housing_rate": 5.0,
+    })
+    row = _recalc_row("2026-02", employee, gross=15000.0, social_insurance=800.0, housing_fund=800.0)
+    assert row["employee_id"] == employee["id"]
+    result = payroll.confirm_period("2026-02")
+    assert len(result["entries"]) == 3
+    employer = next(entry for entry in result["entries"] if "单位社保/公积金计提" in entry["description"])
+    debits = {line["account"]: line["amount"] for line in employer["lines"] if line["direction"] == "借"}
+    credits = {line["account"]: line["amount"] for line in employer["lines"] if line["direction"] == "贷"}
+    assert debits["管理费用—社会保险费"] == pytest.approx(800.0)
+    assert debits["管理费用—住房公积金"] == pytest.approx(400.0)
+    assert credits["应付职工薪酬—社会保险费"] == pytest.approx(800.0)
+    assert credits["应付职工薪酬—住房公积金"] == pytest.approx(400.0)
+    assert result["totals"]["employer_total"] == pytest.approx(1200.0)
+    assert any("已按员工档案单位费率" in warning for warning in result["warnings"])
