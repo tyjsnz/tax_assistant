@@ -197,6 +197,9 @@ def calc_iit_withholding(
     if one_time_basic_deduction:
         basic = round2(ONE_TIME_BASIC_DEDUCTION)
         basic_note = "按 60,000 元一次性扣除"
+        warnings.append(
+            "一次性 60,000 元减除费用仅适用于上一完整纳税年度均在同一单位预扣预缴且全年工资薪金不超过 6 万元的居民个人；请确认员工符合条件，否则按 5,000 元/月累计预扣。"
+        )
     else:
         basic = round2(BASIC_DEDUCTION_PER_MONTH * months)
         basic_note = f"5,000 元/月 × 已申报 {months} 个月"
@@ -296,11 +299,18 @@ def calc_special_deduction(breakdown: dict[str, Any] | None = None) -> dict[str,
         if education is True or str(education) == "学历":
             amount = 400.0
             detail = "学历继续教育 400 元/月"
+            monthly_total += amount
+            items.append({"label": "继续教育", "monthly": amount, "detail": detail})
         else:
-            amount = round2(3_600.0 / 12)
-            detail = "职业资格继续教育 3,600 元/年（按月摊入 300 元）"
-        monthly_total += amount
-        items.append({"label": "继续教育", "monthly": amount, "detail": detail})
+            # 职业资格继续教育 3,600 元是在取得证书当年一次性扣除，不能按月摊成 300 元。
+            amount = 0.0
+            annual_only += 3_600.0
+            detail = "职业资格继续教育 3,600 元/年：取得证书当年一次性扣除，不在月度预扣中摊分"
+            items.append({"label": "继续教育（职业资格，年度一次性）", "monthly": 0.0, "annual_only": 3_600.0, "detail": detail})
+            warnings.append(
+                "职业资格继续教育 3,600 元应在取得证书当年一次性扣除，不能按月分摊；"
+                "本计算器的月度预扣未包含该项，请按扣缴端/年度汇算口径处理。"
+            )
 
     # 住房贷款利息与住房租金不可同时享受：按较高一项计入并提示
     loan_amount = 1_000.0 if breakdown.get("housing_loan_interest") else 0.0
@@ -342,16 +352,20 @@ def calc_special_deduction(breakdown: dict[str, Any] | None = None) -> dict[str,
 
     illness = _money(breakdown.get("serious_illness_annual"))
     if illness > 0:
-        annual_only = min(illness, 80_000.0)
+        # 大病医疗：医保报销后个人负担超过 15,000 元的部分，在 80,000 元限额内据实扣除。
+        annual_only += min(max(illness - 15_000.0, 0.0), 80_000.0)
         items.append(
             {
                 "label": "大病医疗",
                 "monthly": 0.0,
-                "annual_only": annual_only,
-                "detail": "仅年度汇算清缴扣除（限额 80,000 元/年）",
+                "annual_only": min(max(illness - 15_000.0, 0.0), 80_000.0),
+                "detail": "仅年度汇算清缴扣除：超过 15,000 元的部分，80,000 元限额内据实扣除",
             }
         )
-        warnings.append("大病医疗只能在年度汇算清缴时扣除，预扣预缴阶段不计入月度扣除。")
+        warnings.append(
+            "大病医疗只能在年度汇算清缴时扣除：扣除医保报销后个人负担超过 15,000 元的部分，在 80,000 元限额内据实扣除；"
+            "预扣预缴阶段不计入月度扣除。"
+        )
 
     return {
         "items": items,

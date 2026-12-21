@@ -83,6 +83,8 @@ def _normalize_income_totals(period: str, income_totals: dict[str, Any] | None) 
         "end": income_totals.get("end") or quarter_range(period)[1].isoformat(),
         "total_inclusive": total_inclusive,
         "special_inclusive": special_inclusive,
+        "special_agent_inclusive": 0.0,
+        "special_agent_exclusive": 0.0,
         "ordinary_inclusive": round2(total_inclusive - special_inclusive),
         "total_exclusive": total_exclusive,
         "special_exclusive": special_exclusive,
@@ -113,7 +115,8 @@ def _compute(period: Any, income_totals: dict[str, Any] | None = None) -> dict[s
         "calc": calc,
         "expected_lines": {
             "1": round2(calc["return_lines"]["line_1_taxable_sales"]),
-            "2": round2(calc["special_exclusive"]),
+            # 第2栏只填“税务机关代开”的专票；自开专票填入对应栏次，不能全部塞进第2栏。
+            "2": round2(data.get("special_agent_exclusive") or 0.0),
             "10": round2(calc["return_lines"]["line_10_exempt_sales"]),
             "11": 0.0,
             "18": round2(calc["return_lines"]["line_18_tax_amount"]),
@@ -167,9 +170,9 @@ def _main_lines(computed: dict[str, Any]) -> list[dict[str, Any]]:
         _line(
             "2",
             "税务机关代开的增值税专用发票不含税销售额",
-            calc["special_exclusive"],
-            f"收入台账（专票 {int(special_bucket.get('count') or 0)} 笔，含税 {yuan(calc['special_inclusive'])} 元）",
-            "专票含税金额 ÷ (1 + 1%)",
+            computed["expected_lines"]["2"],
+            f"发票池中开票方式为“税务机关代开”的专票（含税 {yuan(totals.get('special_agent_inclusive') or 0)} 元）",
+            "自开专票不填第2栏；本栏仅统计税务机关代开专票；未导入发票时按0填列，请与电子税务局预填核对",
         ),
         _line(
             "10",
@@ -220,11 +223,15 @@ def _main_lines(computed: dict[str, Any]) -> list[dict[str, Any]]:
 def _surtax_lines(computed: dict[str, Any]) -> list[dict[str, Any]]:
     calc = computed["calc"]
     expected = computed["expected_surtax"]
+    exempt = bool(calc.get("education_surtax_exempt"))
+    city_rate = float(calc.get("city_maintenance_tax_rate") or 0.07) * 100
+    edu_rule = "本期销售额未超起征点，免征教育费附加" if exempt else "第 24 栏 × 3% × 六税两费减半"
+    local_rule = "本期销售额未超起征点，免征地方教育附加" if exempt else "第 24 栏 × 2% × 六税两费减半"
     return [
-        _line("1", "城市维护建设税", expected["city"], f"第 24 栏 × 7% × 六税两费减半", "县城/镇适用税率 5%，市区 7%，此处按综合口径估算，以申报表为准"),
-        _line("2", "教育费附加", expected["education"], "第 24 栏 × 3% × 六税两费减半", "按实际缴纳增值税计征"),
-        _line("3", "地方教育附加", expected["local_education"], "第 24 栏 × 2% × 六税两费减半", "按实际缴纳增值税计征"),
-        _line("4", "附加税费合计", expected["total"], "城建税 + 教育费附加 + 地方教育附加", "本期应缴增值税为 0 时附加税费同步免征"),
+        _line("1", "城市维护建设税", expected["city"], f"第 24 栏 × {city_rate:.0f}% × 六税两费减半", "城建税按企业所在地区税率：市区 7%、县城/镇 5%、其他 1%"),
+        _line("2", "教育费附加", expected["education"], edu_rule, "财税〔2016〕12号：月销售额≤10万/季销售额≤30万免征"),
+        _line("3", "地方教育附加", expected["local_education"], local_rule, "财税〔2016〕12号：月销售额≤10万/季销售额≤30万免征"),
+        _line("4", "附加税费合计", expected["total"], "城建税 + 教育费附加 + 地方教育附加", "本期应缴增值税为 0 时附加税费同步免征；未超起征点时仅城建税（如有）"),
     ]
 
 
@@ -314,6 +321,8 @@ def build_vat_return(period: Any, *, income_totals: dict[str, Any] | None = None
             "total_exclusive": totals["total_exclusive"],
             "special_inclusive": totals["special_inclusive"],
             "special_exclusive": totals["special_exclusive"],
+            "special_agent_exclusive": totals.get("special_agent_exclusive", 0.0),
+            "special_agent_inclusive": totals.get("special_agent_inclusive", 0.0),
             "ordinary_inclusive": totals["ordinary_inclusive"],
             "ordinary_exclusive": totals["ordinary_exclusive"],
             "taxable_sales": expected["1"],
@@ -331,6 +340,7 @@ def build_vat_return(period: Any, *, income_totals: dict[str, Any] | None = None
         "profile": profile,
         "risk_notes": [
             "增值税按销项发票开票日期 + 未开票收入台账日期归集；请确认纳税义务发生时间与发票归属期。",
+            "第2栏仅填税务机关代开的专票；自开专票请按电子税务局预填栏次核对，不要全部填第2栏。",
             "未导入发票或发票未入账时，请先核对“发票池/收入台账/申报表”三方差额，再提交申报。",
         ],
         "data": {

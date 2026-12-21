@@ -16,8 +16,9 @@
 5. 应纳税额减征额 = 应征销售额 × (3% - 1%)，用于申报表第22栏。
    2026 年起 3% 减按 1% 仅适用于**除销售、出租不动产或者转让土地使用权之外**的应税交易
    （2026 年第 10 号公告第三条第三项第 6 目）。
-6. 附加税费 = 实际缴纳增值税 × 12%（城建7% + 教育3% + 地方教育2%）× 六税两费减半 50%
-   （六税两费依据财政部 税务总局公告2023年第12号，不属于增值税优惠文件，继续有效）。
+6. 附加税费：城建税按地区税率 × 六税两费减半；销售额未超起征点时，教育费附加、
+   地方教育附加按财税〔2016〕12号免征；超过起征点时再按 12% × 50% 计（六税两费依据
+   财政部 税务总局公告2023年第12号）。
 """
 
 from __future__ import annotations
@@ -169,20 +170,34 @@ def calc_vat(
     vat_exempt_at_standard = (exempt_sales * standard_rate).quantize(Decimal("0.01"))
 
     # ---- 附加税费 -----------------------------------------------------------
+    # 财税〔2016〕12号：按月销售额≤10万/按季≤30万的缴纳义务人，免征教育费附加、
+    # 地方教育附加。销售额未超起征点时，即使专票部分要缴增值税，也只缴城建税（减半）。
+    education_exempt = total_exclusive <= limit
     if vat_payable > 0:
-        surtax_full = (vat_payable * full_surtax_rate).quantize(Decimal("0.01"))
-        surtax = (vat_payable * effective_surtax_rate).quantize(Decimal("0.01"))
-        surtax_discount = (surtax_full - surtax).quantize(Decimal("0.01"))
-        if vat_payable > 0 and within_limit:
+        city_full = (vat_payable * city_rate).quantize(Decimal("0.01"))
+        city_after = (city_full * discount).quantize(Decimal("0.01"))
+        if education_exempt:
+            edu_full = Decimal("0.00")
+            edu_after = Decimal("0.00")
+            local_full = Decimal("0.00")
+            local_after = Decimal("0.00")
             warnings.append(
-                "本期仅有专票部分缴纳增值税：城建税按实际缴纳税额计征并减半；"
-                "教育费附加、地方教育附加在月销售额不超过10万元时可免征，此处按综合 6% 估列，"
-                "实际以申报表为准。"
+                "本期销售额未超过起征点：教育费附加、地方教育附加免征；"
+                "专票部分仍需缴纳增值税及城建税（城建税按六税两费减半）。"
             )
+        else:
+            edu_full = (vat_payable * education_rate).quantize(Decimal("0.01"))
+            edu_after = (edu_full * discount).quantize(Decimal("0.01"))
+            local_full = (vat_payable * local_education_rate).quantize(Decimal("0.01"))
+            local_after = (local_full * discount).quantize(Decimal("0.01"))
+        surtax_full = (city_full + edu_full + local_full).quantize(Decimal("0.01"))
+        surtax = (city_after + edu_after + local_after).quantize(Decimal("0.01"))
+        surtax_discount = (surtax_full - surtax).quantize(Decimal("0.01"))
     else:
         surtax_full = Decimal("0.00")
         surtax = Decimal("0.00")
         surtax_discount = Decimal("0.00")
+        city_after = edu_after = local_after = Decimal("0.00")
 
     total_tax = (vat_payable + surtax).quantize(Decimal("0.01"))
 
@@ -239,6 +254,7 @@ def calc_vat(
         "local_education_surtax_rate": float(local_education_rate),
         "region": config.get_region(),
         "liutax_discount": float(discount),
+        "education_surtax_exempt": bool(education_exempt),
         "total_tax": round2(total_tax),
         "tax_burden": (round2(total_tax / total_exclusive) if total_exclusive > 0 else 0.0),
         "policy_version": params["policy_version"],
@@ -260,9 +276,9 @@ def calc_vat(
             "line_22_reduction": round2(vat_reduction),            # 第22栏 应纳税额减征额
             "line_24_payable": round2(vat_payable),                # 第24栏 本期应补（退）税额
             "line_10_exempt_sales": round2(exempt_sales),          # 第10栏 小微企业免税销售额
-            "surtax_city": round2(vat_payable * city_rate * discount),  # 城建税（地区税率）
-            "surtax_education": round2(vat_payable * education_rate * discount),
-            "surtax_local_education": round2(vat_payable * local_education_rate * discount),
+            "surtax_city": round2(city_after if vat_payable > 0 else 0),  # 城建税（地区税率，减半）
+            "surtax_education": round2(edu_after if vat_payable > 0 else 0),  # 未超起征点免征
+            "surtax_local_education": round2(local_after if vat_payable > 0 else 0),
         },
         "breakdown": [
             {"label": "季度含税销售额", "value": round2(total_inclusive)},

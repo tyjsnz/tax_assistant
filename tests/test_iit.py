@@ -162,3 +162,24 @@ class TestPolicyInfo:
         assert standards["children_education"]["monthly_per_child"] == pytest.approx(2_000.0)
         assert standards["elderly_care"]["monthly_only_child"] == pytest.approx(3_000.0)
         assert standards["serious_illness"]["annual_limit"] == pytest.approx(80_000.0)
+
+
+def test_occupational_continuing_education_not_monthly_300():
+    result = calc_special_deduction({"continuing_education": "职业资格"})
+    assert result["monthly_total"] == 0.0
+    assert result["annual_only_total"] == pytest.approx(3600.0)
+    assert any("一次性" in warning for warning in result["warnings"])
+
+
+def test_serious_illness_15000_threshold():
+    below = calc_special_deduction({"serious_illness_annual": 10_000})
+    assert below["annual_only_total"] == 0.0
+    above = calc_special_deduction({"serious_illness_annual": 20_000})
+    assert above["annual_only_total"] == pytest.approx(5_000.0)
+    cap = calc_special_deduction({"serious_illness_annual": 200_000})
+    assert cap["annual_only_total"] == pytest.approx(80_000.0)
+
+
+def test_one_time_60000_warns_eligibility():
+    result = calc_iit_withholding(100_000, months_declared=3, one_time_basic_deduction=True)
+    assert any("一次性 60,000" in warning or "6 万元" in warning for warning in result["warnings"])

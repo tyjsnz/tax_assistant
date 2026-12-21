@@ -534,3 +534,22 @@ class TestPolicyParams:
         assert "2023年第19号" in policy_basis_text("2024Q1")
         assert policy_basis_text("2026Q1", applies_to="vat")
         assert "2026年第10号" in policy_basis_text("2026Q1", applies_to="vat")
+
+
+def test_stamp_new_contract_types_and_books_warning():
+    result = calc_stamp_tax(
+        [{"contract_type": "承揽合同", "amount": 100000}, {"contract_type": "营业账簿", "amount": 500000}],
+        period="2026Q1",
+    )
+    assert len(result["items"]) == 2
+    assert any("实收资本" in warning and "资本公积" in warning for warning in result["warnings"])
+
+
+def test_rd_review_categories_warn_not_auto_eligible():
+    expenses = [
+        {"date": "2026-01-10", "description": "云服务", "category": "软件订阅", "amount": 1000, "is_rd_related": True},
+        {"date": "2026-01-11", "description": "研发差旅", "category": "差旅", "amount": 500, "is_rd_related": True},
+    ]
+    result = aggregate_rd_expenses(expenses, period="2026Q1")
+    assert result["source_count"] == 2
+    assert any("需逐笔确认" in warning for warning in result["warnings"])

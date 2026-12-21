@@ -367,6 +367,7 @@ TABLE_DEFS: dict[str, dict[str, Any]] = {
             _col("invoice_code", "str", "发票代码"),
             _col("invoice_date", "date", "开票日期"),
             _col("invoice_type", "str", "发票类型"),
+            _col("issue_method", "str", "开票方式"),
             _col("direction", "str", "方向"),
             _col("seller", "str", "销售方"),
             _col("buyer", "str", "购买方"),

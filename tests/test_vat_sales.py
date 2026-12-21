@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from filing import vat_return
 from ledger import income_ledger, store
 
@@ -58,3 +60,20 @@ def test_fallback_to_ledger_when_no_invoice_pool():
     assert bundle["data"]["source"] == "ledger"
     assert bundle["totals"]["total_inclusive"] == 10100.0
     assert any("未导入销项发票" in w for w in bundle["warnings"])
+
+
+def test_line2_only_includes_agent_issued_special_invoices():
+    store.table("invoices").append({
+        "invoice_no": "SELF-001", "invoice_date": "2026-11-10", "direction": "销项",
+        "invoice_type": "专票", "issue_method": "自开", "total_inclusive": 45000, "status": "待匹配",
+    })
+    store.table("invoices").append({
+        "invoice_no": "AGENT-001", "invoice_date": "2026-11-11", "direction": "销项",
+        "invoice_type": "专票", "issue_method": "税务机关代开", "total_inclusive": 20200, "status": "待匹配",
+    })
+    bundle = vat_return.build_vat_return("2026Q4")
+    assert bundle["totals"]["special_exclusive"] == pytest.approx((45000 + 20200) / 1.01, abs=0.02)
+    assert bundle["totals"]["special_agent_exclusive"] == pytest.approx(20000.0)
+    main = next(section for section in bundle["sections"] if "主表" in section["title"])
+    lines = {str(line["line_no"]): line["value"] for line in main["lines"]}
+    assert lines["2"] == pytest.approx(20000.0)

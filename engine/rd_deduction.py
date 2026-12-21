@@ -45,7 +45,7 @@ RD_CATEGORY_MAP: dict[str, str] = {
     "社保": "personnel_cost",
     "研发材料": "material_cost",
     "折旧": "depreciation",
-    "软件订阅": "amortization",
+    "软件订阅": "other_cost",
     "差旅": "other_cost",
     "办公": "other_cost",
     "其他": "other_cost",
@@ -53,6 +53,9 @@ RD_CATEGORY_MAP: dict[str, str] = {
 
 #: 不属于研发费用归集范围的费用类别
 RD_EXCLUDED_CATEGORIES: tuple[str, ...] = ("房租",)
+
+#: 需要人工确认“是否属于研发活动、是否符合其他相关费用范围”的费用类别
+RD_REVIEW_CATEGORIES: tuple[str, ...] = ("办公", "差旅", "其他", "软件订阅")
 
 
 def calc_rd_deduction(
@@ -224,6 +227,12 @@ def aggregate_rd_expenses(
     if skipped:
         result["warnings"] = list(result.get("warnings") or []) + [
             f"有 {len(skipped)} 笔费用不属于研发费用归集范围，已剔除（明细见 skipped）。"
+        ]
+    review = [row for row in detail if row.get("category") in RD_REVIEW_CATEGORIES]
+    if review:
+        result["warnings"] = list(result.get("warnings") or []) + [
+            f"有 {len(review)} 笔费用属于办公/差旅/其他/软件订阅：是否属于研发活动、是否符合"
+            "「其他相关费用」范围需逐笔确认；本工具按标记归集，不判断研发资格、行业负面清单和留存资料。"
         ]
     return result
 

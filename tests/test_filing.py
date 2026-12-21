@@ -149,18 +149,19 @@ class TestVatReturn:
         calc = bundle["calc"]
         assert calc["within_exemption_limit"] is True
         assert _line_value(bundle, "1") == 100000.0
-        assert _line_value(bundle, "2") == 100000.0
+        # 演示数据只有收入台账、无发票池，无法确认代开；第2栏按0，自开专票不塞入代开栏。
+        assert _line_value(bundle, "2") == 0.0
         assert _line_value(bundle, "10") == 177227.72
         assert _line_value(bundle, "18") == 3000.0
         assert _line_value(bundle, "19") == 5316.83
         assert _line_value(bundle, "22") == 2000.0
         assert _line_value(bundle, "24") == 1000.0
         assert bundle["totals"]["vat_payable"] == 1000.0
-        assert bundle["totals"]["surtax"] == 60.0
-        assert bundle["totals"]["total_tax"] == 1060.0
+        assert bundle["totals"]["surtax"] == 35.0
+        assert bundle["totals"]["total_tax"] == 1035.0
         assert bundle["totals"]["surtax_city"] == 35.0
-        assert bundle["totals"]["surtax_education"] == 15.0
-        assert bundle["totals"]["surtax_local_education"] == 10.0
+        assert bundle["totals"]["surtax_education"] == 0.0
+        assert bundle["totals"]["surtax_local_education"] == 0.0
         # 附列资料：专票 + 普票 + 未开票 = 合计
         attachment = next(section for section in bundle["sections"] if "附列资料" in section["title"])
         attachment_total = attachment["lines"][-1]["value"]
@@ -350,7 +351,7 @@ class TestValidator:
         """与 OCR/手工栏次值比对：正确值 PASS，错误值 ERROR。"""
         fields = {
             "line_1": 100000.0,
-            "line_2": 100000.0,
+            "line_2": 0.0,
             "line_10": 177227.72,
             "line_11": 0.0,
             "line_18": 3000.0,
@@ -358,10 +359,10 @@ class TestValidator:
             "line_22": 2000.0,
             "line_24": 1000.0,
             "surtax_city": 35.0,
-            "surtax_education": 15.0,
-            "surtax_local_education": 10.0,
-            "surtax_total": 60.0,
-            "total_payable": 1060.0,
+            "surtax_education": 0.0,
+            "surtax_local_education": 0.0,
+            "surtax_total": 35.0,
+            "total_payable": 1035.0,
         }
         report = validate_against_fields("2026Q2", fields)
         assert report["status"] == "PASS", [detail for detail in report["details"] if detail["status"] != "PASS"]
@@ -520,3 +521,13 @@ class TestGuide:
         assert "第1栏" in text and "第24栏" in text
         assert "1,000.00" in text
         assert config.DISCLAIMER in text
+
+
+def test_guide_uses_company_region_not_hardcoded_yunnan(monkeypatch):
+    from filing import guide
+
+    monkeypatch.setattr("filing.guide.config.get_company", lambda: {"province": "广东省", "city": "深圳市"})
+    steps = guide.build_guide({"form_id": "VAT_QUARTERLY", "period": "2026Q2", "period_label": "2026年第2季度"})
+    text = "\n".join(steps)
+    assert "广东省电子税务局" in text
+    assert "云南省电子税务局" not in text

@@ -62,6 +62,11 @@ def calc_stamp_tax(
         if rate is None:
             warnings.append(f"未知合同类型「{contract_type}」，已跳过第 {index} 份合同，请核对。")
             continue
+        if contract_type == "营业账簿":
+            warnings.append(
+                "营业账簿的计税依据是实收资本（股本）+ 资本公积合计金额，请在「金额」填该合计，"
+                "不是合同交易金额；否则印花税会错。"
+            )
         tax_before = (amount * Decimal(str(rate))).quantize(Decimal("0.01"))
         tax_after = (tax_before * discount).quantize(Decimal("0.01"))
         total_before += tax_before

@@ -39,7 +39,7 @@ STEPS: list[dict[str, Any]] = [
         "title": "税务清算：结清税款、滞纳金、罚款",
         "summary": "向主管税务机关申请清税，结清增值税、企业所得税、个税、印花税等所有税费。",
         "bullets": [
-            "核对历史申报是否完整，补报未申报期间；",
+            "核对**所有历史年度/季度**申报与缴款，不仅当前季度；补报未申报期间；",
             "结清税款、滞纳金、罚款；有异议先处理；",
             "完成注销当期/清算期申报；",
             "企业所得税清算所得申报（按税务机关要求）；",
@@ -199,11 +199,31 @@ def health_checks() -> list[dict[str, Any]]:
         add("open_items", "应收/应付是否结清", False, "应收应付数据不可读", "collector")
 
     try:
-        current = filing_progress.progress(current_quarter())
-        add("filing", "当期申报进度", float(current.get("percent", 0)) >= 100,
-            f"当前季度完成度 {current.get('percent', 0)}%；注销前需确认所有申报已处理", "filing")
+        # P1-7：注销不是只看当前季度，要检查所有已经登记的历史申报记录是否都已完成。
+        filing_rows = store.table("filings").read()
+        periods = sorted({str(row.get("period") or "") for row in filing_rows if str(row.get("period") or "")})
+        if not periods:
+            add("filing", "全部历史期间申报", False,
+                "尚未登记任何申报记录：注销前请在电子税务局确认所有历史年度/季度的申报和缴款均已完成。", "filing")
+        else:
+            incomplete: list[str] = []
+            for filing_period in periods:
+                state = filing_progress.progress(filing_period)
+                pending = [
+                    item.get("form_name") or item.get("form_id")
+                    for item in state.get("items") or []
+                    if item.get("required") and item.get("status") not in ("已申报", "扣缴端申报")
+                ]
+                if pending:
+                    incomplete.append(f"{filing_period}（待处理 {len(pending)} 项）")
+            add(
+                "filing", "全部历史期间申报", not incomplete,
+                "已登记的各期申报均已标记已申报" if not incomplete
+                else "仍有期间未完成申报：" + "、".join(incomplete) + "；注销前需补报/核对完所有历史期间。",
+                "filing",
+            )
     except Exception:  # noqa: BLE001
-        add("filing", "当期申报进度", False, "无法读取申报进度", "filing")
+        add("filing", "全部历史期间申报", False, "无法读取历史申报记录", "filing")
 
     try:
         archives = filing_archive.list_archives()

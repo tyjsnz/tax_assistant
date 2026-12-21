@@ -543,8 +543,10 @@ def _render_guide(bundle: dict) -> None:
         except Exception as exc:  # noqa: BLE001
             st.warning(f"填报指引生成失败：{exc}")
     if not steps and not submission_text:
+        company_province = str(config.get_company().get("province") or "").strip()
+        portal = f"{company_province}电子税务局" if company_province else "所在省份电子税务局（或全国统一规范电子税务局）"
         steps = [
-            "登录云南省电子税务局，进入「我要办税 → 税费申报及缴纳」。",
+            f"登录{portal}，进入「我要办税 → 税费申报及缴纳」。",
             f"选择税款所属期 {bundle.get('period_label') or bundle.get('period')}，进入对应申报表。",
             "按本页展示的栏次金额逐项录入，核对合计与本期应补（退）税额。",
             "确认无误后提交申报，并按提示完成税费缴纳（零申报也需提交）。",

@@ -10,6 +10,21 @@ from __future__ import annotations
 import config
 from engine.money import yuan
 
+def _region_steps(steps: list[str]) -> list[str]:
+    """把指引中的“云南省电子税务局”替换为当前企业省份；未设置时使用通用表述。"""
+    company = config.get_company()
+    province = str(company.get("province") or "").strip()
+    if "云南" in province:
+        return list(steps)
+    label = f"{province}电子税务局" if province else "所在省份电子税务局（或全国统一规范电子税务局）"
+    replaced: list[str] = []
+    for step in steps:
+        step = step.replace("云南省电子税务局（https://etax.yunnan.chinatax.gov.cn）", label)
+        step = step.replace("云南省电子税务局", label)
+        replaced.append(step)
+    return replaced
+
+
 _FORM_STEPS: dict[str, list[str]] = {
     "VAT_QUARTERLY": [
         "登录云南省电子税务局（https://etax.yunnan.chinatax.gov.cn），进入【我要办税】→【税费申报及缴纳】→【增值税及附加税费申报（小规模纳税人适用）】。",
@@ -80,7 +95,7 @@ def build_guide(bundle: dict) -> list[str]:
     details: list[str] = []
 
     if form_id == "VAT_QUARTERLY":
-        steps.extend(_FORM_STEPS["VAT_QUARTERLY"])
+        steps.extend(_region_steps(_FORM_STEPS["VAT_QUARTERLY"]))
         details.append(
             "本表关键栏次："
             f"第 1 栏 {_amount_text(_value(bundle, '1'))}；"
@@ -99,7 +114,7 @@ def build_guide(bundle: dict) -> list[str]:
         if float(totals.get("vat_payable") or 0) == 0:
             details.append("本期增值税免征，仍需按期完成免税申报或零申报，不可直接不报。")
     elif form_id == "CIT_PREPAY":
-        steps.extend(_FORM_STEPS["CIT_PREPAY"])
+        steps.extend(_region_steps(_FORM_STEPS["CIT_PREPAY"]))
         details.append(
             "本表关键行次："
             f"第 1 行营业收入 {_amount_text(float(totals.get('revenue') or 0))}；"
@@ -108,7 +123,7 @@ def build_guide(bundle: dict) -> list[str]:
             f"第 15 行本期应补（退）税额 {_amount_text(float(totals.get('prepay_payable') or 0))}。"
         )
     elif form_id == "STAMP_QUARTERLY":
-        steps.extend(_FORM_STEPS["STAMP_QUARTERLY"])
+        steps.extend(_region_steps(_FORM_STEPS["STAMP_QUARTERLY"]))
         details.append(
             "本表合计："
             f"合同 {int(totals.get('contract_count') or 0)} 份，"
@@ -118,7 +133,7 @@ def build_guide(bundle: dict) -> list[str]:
             f"应缴税额 {_amount_text(float(totals.get('total_payable') or 0))}。"
         )
     elif form_id == "FIN_REPORT":
-        steps.extend(_FORM_STEPS["FIN_REPORT"])
+        steps.extend(_region_steps(_FORM_STEPS["FIN_REPORT"]))
         details.append(
             "本表估算结果："
             f"期末资产总计 {_amount_text(float(totals.get('total_assets') or 0))}；"

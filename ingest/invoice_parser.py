@@ -40,6 +40,7 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "invoice_code": ("InvoiceCode", "发票代码", "票据代码"),
     "invoice_date": ("IssuTime", "IssueDate", "IssueTime", "开票日期", "日期"),
     "invoice_type": ("InvoiceType", "发票类型", "票据类型"),
+    "issue_method": ("IssueMethod", "开票方式"),
     "specific_mark": ("SpecificInvoiceMark", "特殊发票标记"),
     "seller": ("SellerName", "销售方名称", "销售方", "销方名称"),
     "seller_id": ("SellerId", "销售方识别号", "销方识别号"),
@@ -154,6 +155,7 @@ def _invoice_from_flat(flat: dict[str, str], text: str, *, source_format: str) -
         "invoice_code": _first(flat, FIELD_ALIASES["invoice_code"]),
         "invoice_date": _first(flat, FIELD_ALIASES["invoice_date"]),
         "invoice_type": _first(flat, FIELD_ALIASES["invoice_type"]),
+        "issue_method": _first(flat, FIELD_ALIASES["issue_method"]),
         "specific_mark": _first(flat, FIELD_ALIASES["specific_mark"]),
         "seller": _first(flat, FIELD_ALIASES["seller"]),
         "seller_id": _first(flat, FIELD_ALIASES["seller_id"]),
@@ -198,6 +200,9 @@ def normalize_invoice(raw: dict[str, Any], *, source_format: str = "XML") -> dic
     if not isinstance(raw, dict):
         raise ValueError("发票原始数据必须是 dict")
 
+    issue_method = clean_text(raw.get("issue_method"))
+    if not issue_method:
+        issue_method = "税务机关代开" if "代开" in clean_text(raw.get("full_text")) else "自开"
     invoice_no = clean_text(raw.get("invoice_no"))
     invoice_code = clean_text(raw.get("invoice_code"))
     invoice_date = parse_date(raw.get("invoice_date"))
@@ -248,6 +253,7 @@ def normalize_invoice(raw: dict[str, Any], *, source_format: str = "XML") -> dic
         "invoice_code": invoice_code,
         "invoice_date": invoice_date,
         "invoice_type": kind,
+        "issue_method": issue_method,
         "direction": direction,
         "seller": seller,
         "buyer": buyer,

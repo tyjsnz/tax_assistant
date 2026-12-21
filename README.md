@@ -11,7 +11,7 @@
 ![CI](https://img.shields.io/badge/CI-pytest%20offline-brightgreen)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![Version](https://img.shields.io/badge/version-1.65.0-informational)
+![Version](https://img.shields.io/badge/version-1.66.0-informational)
 
 🌐 **官网**：[tax.flacn.net](https://tax.flacn.net)（含在线演示与下载）  
 ⌨ **GitHub**：[tyjsnz/tax_assistant](https://github.com/tyjsnz/tax_assistant)  
@@ -419,7 +419,7 @@ tax/
 | 超限 | 全部销售额按 1% 缴纳，不再免税 | 同上 |
 | 应纳税额减征额 | 应征销售额 × (3% - 1%) = × 2%（申报表第 22 栏） | 同上 |
 | 预缴 | 预缴地实现价款/预收款合计达到起征点的，减按 **1% 预征率**预缴 | 2026 年第 10 号公告 第三条第三项第 6 目 |
-| 附加税费 | 实缴增值税 × 12%（城建 7% + 教育 3% + 地方教育 2%）× 六税两费减半 50% = × 6% | 财政部 税务总局公告 2023 年第 12 号（继续有效） |
+| 附加税费 | 城建税按地区税率（7%/5%/1%）× 六税两费减半；销售额未超起征点时教育费附加、地方教育附加免征（财税〔2016〕12号）；超起征点时教育 3% + 地方教育 2% 也按六税两费减半 | 财政部 税务总局公告 2023 年第 12 号、财税〔2016〕12 号（继续有效） |
 
 计算示例（规范文档用例）：季度含税 103,000 元 →
 不含税 101,980.20 ≤ 300,000 → 免征增值税 1,019.80 元，附加税费 0，**本期应纳税费合计 0**。
@@ -671,4 +671,4 @@ data/
 
 ---
 
-*版本 1.65.0 · 最后更新：2026 年 11 月 · 维护者：snz <274043505@qq.com>*
+*版本 1.66.0 · 最后更新：2026 年 11 月 · 维护者：snz <274043505@qq.com>*

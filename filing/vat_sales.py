@@ -51,8 +51,10 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
     if not all_sales:
         data = dict(income_ledger.period_totals(period))
         data["source"] = "ledger"
+        data["special_agent_inclusive"] = 0.0
+        data["special_agent_exclusive"] = 0.0
         data["warnings"] = [
-            "未导入销项发票：当前增值税按收入台账估算。若已开票或有跨期收款，请先导入发票并核对纳税义务时间。"
+            "未导入销项发票：当前增值税按收入台账估算，且无法区分自开/税务机关代开专票（第2栏按0填列）。若已开票或有跨期收款，请先导入发票并核对纳税义务时间。"
         ]
         data["reconciliation"] = {
             "source": "ledger",
@@ -123,6 +125,7 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
 
     invoice_total = 0.0
     invoice_special = 0.0
+    special_agent_inclusive = 0.0
     for row in counted.values():
         inclusive = float(row.get("total_inclusive") or 0)
         kind = "专票" if _is_special(row.get("invoice_type")) else "普票"
@@ -130,6 +133,9 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
         invoice_total = round2(invoice_total + inclusive)
         if kind == "专票":
             invoice_special = round2(invoice_special + inclusive)
+            method = str(row.get("issue_method") or "")
+            if "代开" in method:
+                special_agent_inclusive = round2(special_agent_inclusive + inclusive)
 
     uninvoiced_total = 0.0
     for row in uninvoiced + ledger_missing_invoice:
@@ -189,6 +195,8 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
         "ordinary_exclusive": ordinary_exclusive,
         "count": count,
         "by_invoice_type": buckets,
+        "special_agent_inclusive": special_agent_inclusive,
+        "special_agent_exclusive": _exclusive(special_agent_inclusive),
         "source": "invoices+ledger",
         "warnings": warnings,
         "reconciliation": {
@@ -196,6 +204,7 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
             "invoice_count": len(counted),
             "invoice_total_inclusive": invoice_total,
             "invoice_special_inclusive": invoice_special,
+            "special_agent_inclusive": special_agent_inclusive,
             "ledger_count": len(income_rows),
             "ledger_matched_count": len(ledger_matched),
             "ledger_other_period_count": len(ledger_other_period),

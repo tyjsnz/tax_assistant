@@ -42,8 +42,8 @@ class TestSeedAndLedger:
         result = calc_vat(totals["total_inclusive"], totals["special_inclusive"], "2026Q2")
         assert result["within_exemption_limit"] is True
         assert result["vat_payable"] == pytest.approx(1000.0)
-        assert result["surtax"] == pytest.approx(60.0)
-        assert result["total_tax"] == pytest.approx(1060.0)
+        assert result["surtax"] == pytest.approx(35.0)
+        assert result["total_tax"] == pytest.approx(1035.0)
 
     def test_journal_balanced(self, demo_data):
         balance = journal.trial_balance()
@@ -89,7 +89,8 @@ class TestFilingPipeline:
         main_section = next(section for section in bundle["sections"] if "主表" in section["title"])
         lines = {line["line_no"]: line for line in main_section["lines"]}
         assert lines["1"]["value"] == pytest.approx(100000.0)
-        assert lines["2"]["value"] == pytest.approx(100000.0)
+        # 无发票池/代开信息时，第2栏不填自开专票。
+        assert lines["2"]["value"] == pytest.approx(0.0)
         assert lines["10"]["value"] == pytest.approx(177227.72)
         assert lines["18"]["value"] == pytest.approx(3000.0)
         assert lines["22"]["value"] == pytest.approx(2000.0)

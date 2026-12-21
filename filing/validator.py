@@ -748,7 +748,7 @@ def validate_against_fields(period: Any, fields: dict[str, Any]) -> dict[str, An
     return_lines = calc.get("return_lines") or {}
     expected: dict[str, float] = {
         "line_1": _num(return_lines.get("line_1_taxable_sales")) or 0.0,
-        "line_2": _num(totals.get("special_exclusive")) or 0.0,
+        "line_2": _num(totals.get("special_agent_exclusive")) or 0.0,
         "line_10": _num(return_lines.get("line_10_exempt_sales")) or 0.0,
         "line_11": 0.0,
         "line_18": _num(return_lines.get("line_18_tax_amount")) or 0.0,
@@ -832,7 +832,7 @@ def validate_against_fields(period: Any, fields: dict[str, Any]) -> dict[str, An
         )
     if _f("line_24") is not None and _f("surtax_total") is not None:
         details.append(
-            _compare("勾稽：附加税费 = 第24栏×6%", round2(_f("line_24") * 0.06), _f("surtax_total"), tol=0.02, warn_tol=0.5)
+            _compare("勾稽：附加税费 = 按政策计算的附加税费", round2(expected.get("surtax_total") or 0.0), _f("surtax_total"), tol=0.02, warn_tol=0.5)
         )
     if _f("line_24") is not None and _f("surtax_total") is not None and _f("total_payable") is not None:
         details.append(
