@@ -20,12 +20,12 @@ from filing.guide import build_guide
 from filing.validator import validate_bundle
 
 FORM_ID = "FIN_REPORT"
-FORM_NAME = "财务报表（资产负债表、利润表）"
+FORM_NAME = "财务报表（台账估算草稿，非正式申报表）"
 CATEGORY = "财务报表"
 FREQUENCY = "quarterly"
 PERIOD_KIND = "quarter"
 
-_ESTIMATE_NOTE = "按台账估算，需与账面核对"
+_ESTIMATE_NOTE = "按台账估算，需与账面核对；非正式申报表"
 
 _COST_CATEGORIES = {"工资", "社保", "房租", "研发材料", "折旧"}
 _ADMIN_CATEGORIES = {"办公", "差旅", "软件订阅", "其他"}
@@ -202,6 +202,11 @@ def build_fin_report(period: object) -> dict[str, object]:
         "checks": [],
         "summary": {"level": "PASS", "text": ""},
         "guide": [],
+        "warnings": [
+            "本表是台账估算草稿，不是正式财务报表，不能直接作为电子税务局申报表；请会计复核。",
+            "货币资金≈累计收入−累计费用，应收/应付默认 0，所得税按 5% 估算，均未考虑纳税调整；请先到「📊 财务报表」录入银行/往来/期初余额并核对。",
+        ],
+        "risk_notes": ["未分配利润、实收资本、应收应付未经录入时不能视为真实余额；请勿直接报送。"],
         "data": {
             "period_amounts": computed["period_amounts"],
             "ytd_amounts": computed["ytd_amounts"],
@@ -211,6 +216,7 @@ def build_fin_report(period: object) -> dict[str, object]:
             "ytd_start": computed["ytd_start"],
             "estimate_note": _ESTIMATE_NOTE,
             "source": "ledger",
+            "is_formal_statement": False,
         },
         "disclaimer": config.DISCLAIMER,
     }

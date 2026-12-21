@@ -15,6 +15,7 @@ from ui.components import archive_api as AA, cache, company_api, formatting as F
 
 FLASH_KEY = "_settings_flash"
 PRIVACY_KEY = "settings_privacy_mode"
+AI_CONSENT_KEY = "settings_ai_context_consent"
 
 
 # =============================================================================
@@ -186,6 +187,34 @@ def _render_api_tab() -> None:
     )
     st.caption("隐私模式只影响界面展示，不修改台账原始数据。")
 
+    ui.section(
+        "🤖 AI 数据共享授权",
+        "默认关闭：即使配置了 API Key，也只使用本地规则模式，不向 DeepSeek 发送企业名称/金额摘要。",
+    )
+    if AI_CONSENT_KEY not in st.session_state:
+        try:
+            st.session_state[AI_CONSENT_KEY] = bool(config.is_ai_context_consent())
+        except Exception:  # noqa: BLE001
+            st.session_state[AI_CONSENT_KEY] = False
+    st.toggle(
+        "允许将企业名称、行业、主管税务机关、本季度收入/费用/利润/增值税/研发金额摘要发送给 DeepSeek",
+        key=AI_CONSENT_KEY,
+        on_change=_save_ai_consent,
+    )
+    st.caption(
+        "开启后，AI 对话会把上述摘要作为上下文发送给 DeepSeek；客户名称/税号/API Key 不会作为上下文发送，"
+        "但你输入的问题和工具调用结果可能包含明细。不需要 AI 时请保持关闭。"
+    )
+
+
+def _save_ai_consent() -> None:
+    value = bool(st.session_state.get(AI_CONSENT_KEY))
+    try:
+        config.save_user_settings({"ai_context_consent": value})
+    except Exception:  # noqa: BLE001
+        return
+    _flash(f"AI 数据共享授权已{'开启' if value else '关闭'}。")
+
 
 def _save_privacy() -> None:
     value = bool(st.session_state.get(PRIVACY_KEY))
@@ -245,6 +274,18 @@ def _render_current_company_form(company: dict) -> None:
                 "主管税务机关", value=str(company.get("tax_authority") or ""), key="settings_company_authority"
             )
             industry = st.text_input("所属行业", value=str(company.get("industry") or ""), key="settings_company_industry")
+            taxpayer_type = st.selectbox(
+                "纳税人身份", ["小规模纳税人", "一般纳税人"],
+                index=0 if str(company.get("taxpayer_type") or "") != "一般纳税人" else 1,
+                key="settings_company_taxpayer_type",
+                help="当前版本只支持小规模纳税人；一般纳税人会被申报/算税门槛拦住。",
+            )
+            vat_levy_method = st.selectbox(
+                "增值税申报周期", ["按季申报", "按月申报"],
+                index=0 if str(company.get("vat_levy_method") or "") != "按月申报" else 1,
+                key="settings_company_vat_levy",
+                help="当前版本只支持按季申报；按月申报暂时不支持增值税申报表。",
+            )
         with cols[1]:
             province = st.text_input("省份", value=str(company.get("province") or ""), key="settings_company_province")
             city = st.text_input("城市", value=str(company.get("city") or ""), key="settings_company_city")
@@ -275,6 +316,8 @@ def _render_current_company_form(company: dict) -> None:
         "unified_social_credit_code": credit_code.strip(),
         "tax_authority": tax_authority.strip(),
         "industry": industry.strip(),
+        "taxpayer_type": taxpayer_type,
+        "vat_levy_method": vat_levy_method,
         "province": province.strip(),
         "city": city.strip(),
         "county": county.strip(),
@@ -368,6 +411,14 @@ def _render_new_company_form() -> None:
             name = st.text_input("公司名称 *", key="settings_new_company_name", placeholder="如：某某科技有限公司")
             short_name = st.text_input("简称", key="settings_new_company_short")
             industry = st.text_input("所属行业", key="settings_new_company_industry")
+            taxpayer_type = st.selectbox(
+                "纳税人身份", ["小规模纳税人", "一般纳税人"], index=0, key="settings_new_company_taxpayer",
+                help="当前版本只支持小规模纳税人。",
+            )
+            vat_levy_method = st.selectbox(
+                "增值税申报周期", ["按季申报", "按月申报"], index=0, key="settings_new_company_vat_levy",
+                help="当前版本只支持按季申报。",
+            )
         with cols[1]:
             credit_code = st.text_input("统一社会信用代码", key="settings_new_company_credit")
             region_id = st.selectbox(
@@ -392,6 +443,8 @@ def _render_new_company_form() -> None:
         "short_name": short_name.strip(),
         "unified_social_credit_code": credit_code.strip(),
         "industry": industry.strip(),
+        "taxpayer_type": taxpayer_type,
+        "vat_levy_method": vat_levy_method,
         "region_id": region_id,
         "note": note.strip(),
     }

@@ -13,6 +13,7 @@ import pandas as pd
 import streamlit as st
 
 import config
+from compliance import company_profile, real_estate_warning
 from engine import (
     calc_corp_tax,
     invoice_tax,
@@ -315,16 +316,25 @@ def _render_cit() -> None:
         with cols2[2]:
             restricted = st.checkbox("属于国家限制或禁止行业", value=False, key="calc_cit_restricted")
             formed_intangible = st.checkbox("研发形成无形资产", value=False, key="calc_cit_intangible")
+        small_confirmed = st.checkbox(
+            "我已确认上述从业人数、资产总额和行业情况（未确认则按 25% 估算）",
+            value=False,
+            key="calc_cit_small_confirmed",
+        )
 
     annual_profit = round(revenue - cost, 2)
     st.caption(f"会计利润总额 = 年度收入 − 成本费用 = {F.fmt_money(revenue)} − {F.fmt_money(cost)} = **{F.fmt_money(annual_profit)}**")
+    st.warning(
+        "本测算以会计利润直接作为应纳税所得额，未考虑业务招待费、广告费、福利费、罚款、以前年度亏损等纳税调整；不能直接用于申报。",
+        icon="⚠️",
+    )
 
     try:
         result = calc_corp_tax(
             annual_profit=annual_profit,
             rd_cost=rd_cost,
-            employees=int(employees),
-            total_assets=float(total_assets),
+            employees=int(employees) if small_confirmed else None,
+            total_assets=float(total_assets) if small_confirmed else None,
             is_restricted_industry=bool(restricted),
             rd_formed_intangible=bool(formed_intangible),
             period=period,
@@ -635,6 +645,16 @@ def _render_invoice_calculator() -> None:
         "适用于小规模纳税人：先带出本期已开发票，再输入本次要开的发票金额，"
         "系统计算开票后的累计税额和本次新增税额。以发票池销项发票为准，未导入的请手工填写。"
     )
+    profile = company_profile()
+    for blocker in profile.get("blockers") or []:
+        st.error(blocker, icon="⛔")
+    for warning in profile.get("warnings") or []:
+        st.warning(warning, icon="⚠️")
+    if not profile.get("can_calculate"):
+        st.info("当前企业身份不满足本工具适用范围，开票算税仅供了解，不能作为申报依据。")
+    has_real_estate = st.checkbox("涉及销售/出租不动产或转让土地使用权（不适用 1% 优惠）", key="invoice_real_estate")
+    if has_real_estate:
+        st.error(real_estate_warning(True), icon="⛔")
     scope = st.radio("计税周期", ["按季", "按月"], horizontal=True, key="invoice_scope")
     scope_key = "quarter" if scope == "按季" else "month"
     if scope_key == "quarter":
@@ -679,6 +699,10 @@ def _render_invoice_calculator() -> None:
         invoice_type = st.selectbox("发票类型", ["专用发票", "普通发票"], key="invoice_new_type")
     with input_cols[2]:
         rate_percent = st.selectbox("征收率", [1.0, 3.0, 5.0], index=0, format_func=lambda value: f"{value:.0f}%", key="invoice_rate")
+    if has_real_estate or not profile.get("can_calculate"):
+        st.stop()
+    if scope_key == "month" and profile.get("vat_levy_method") != "按月申报":
+        st.warning("当前企业登记为按季申报；按月测算仅用于比较，正式申报请按季确认开票总额。")
     result = invoice_tax.calculate_impact(
         existing_total=existing_total,
         existing_special=existing_special,

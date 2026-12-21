@@ -221,16 +221,18 @@ class TestCitPrepay:
         assert lines["9"] == 27009.79
         assert lines["10"] == 0.25
         assert lines["11"] == 6752.45
-        assert lines["12"] == 5401.96
-        assert lines["13"] == 1350.49
+        # 未填写从业人数/资产总额：不再默认小型微利 5%，按 25% 估算。
+        assert lines["12"] == 0.0
+        assert lines["13"] == 6752.45
         assert lines["14"] == 0.0
-        assert lines["15"] == 1350.49
+        assert lines["15"] == 6752.45
         assert round2(lines["13"] - lines["14"]) == lines["15"]
         assert round2(lines["9"] * 0.25) == lines["11"]
         assert round2(lines["11"] - lines["12"]) == lines["13"]
-        assert bundle["totals"]["prepay_payable"] == 1350.49
-        assert bundle["totals"]["qualifies_small_low_profit"] is True
-        assert bundle["calc"]["effective_rate"] == 0.05
+        assert bundle["totals"]["prepay_payable"] == 6752.45
+        assert bundle["totals"]["qualifies_small_low_profit"] is False
+        assert bundle["calc"]["effective_rate"] == 0.25
+        assert any("未提供" in reason for reason in bundle["calc"]["small_low_profit_check"]["reasons"])
         assert bundle["summary"]["level"] != "ERROR"
 
     def test_cit_prepay_ytd_and_paid(self, demo_data):
@@ -438,8 +440,11 @@ class TestProgress:
         record = save_filing(build_vat_return("2026Q2"))
         confirmed = update_status(record["id"], "已确认")
         assert confirmed["status"] == "已确认"
-        submitted = update_status(record["id"], "已申报")
+        with pytest.raises(ValueError):
+            update_status(record["id"], "已申报")
+        submitted = update_status(record["id"], "已申报", declaration_no="TEST-DECL-001")
         assert submitted["status"] == "已申报"
+        assert submitted["declaration_no"] == "TEST-DECL-001"
         with pytest.raises(ValueError):
             update_status(record["id"], "草稿")
         with pytest.raises(ValueError):
@@ -470,7 +475,9 @@ class TestProgress:
         after_save = period_progress("2026Q2")
         assert after_save["done"] == 0
 
-        mark_submitted("2026Q2", "VAT_QUARTERLY")
+        with pytest.raises(ValueError):
+            mark_submitted("2026Q2", "VAT_QUARTERLY")
+        mark_submitted("2026Q2", "VAT_QUARTERLY", declaration_no="VAT-2026Q2-001", confirm=True)
         updated = period_progress("2026Q2")
         assert updated["done"] == 1
         assert updated["percent"] == 20.0
@@ -478,7 +485,7 @@ class TestProgress:
         vat_item = next(item for item in updated["items"] if item["form_id"] == "VAT_QUARTERLY")
         assert vat_item["status"] == "已申报" and vat_item["required"] is True
 
-        mark_submitted("2026Q2", "IIT_MONTHLY")
+        mark_submitted("2026Q2", "IIT_MONTHLY", declaration_no="IIT-2026Q2-001", confirm=True)
         iit_item = next(item for item in period_progress("2026Q2")["items"] if item["form_id"] == "IIT_MONTHLY")
         assert iit_item["status"] == "已申报"
         assert "个人所得税" in iit_item["form_name"]

@@ -145,12 +145,15 @@ class TestFilingPipeline:
         for bundle in bundles:
             progress.save_filing(bundle, status="已确认")
         state = progress.progress("2026Q1")
-        assert state["done"] == 4
-        assert state["percent"] == pytest.approx(80.0)
+        # 已确认只是资料已核对，不计入申报完成；只有已申报才计入。
+        assert state["done"] == 0
+        assert state["prepared"] == 4
+        assert state["percent"] == 0.0
 
-        progress.mark_submitted("2026Q1", "VAT_QUARTERLY")
+        progress.mark_submitted("2026Q1", "VAT_QUARTERLY", declaration_no="TEST-VAT-001", confirm=True)
         state = progress.progress("2026Q1")
-        assert state["submitted"] >= 1
+        assert state["submitted"] == 1
+        assert state["done"] == 1
 
     def test_filing_log_written(self, demo_data):
         bundle = registry.build_form("VAT_QUARTERLY", "2026Q1")

@@ -64,7 +64,7 @@ ENV_FILE = (BASE_DIR if not FROZEN else RESOURCE_DIR) / ".env"
 
 APP_NAME = "税小智 · 小规模纳税人自主税务填报系统"
 APP_SHORT_NAME = "税小智"
-APP_VERSION = "1.64.0"
+APP_VERSION = "1.65.0"
 
 DISCLAIMER = "⚠️ 仅供参考，以主管税务机关核定为准"
 
@@ -305,6 +305,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "max_tokens": LLM_CONFIG["max_tokens"],
     "company": {},
     "privacy_mode": False,  # True 时台账客户名自动脱敏（客户A、客户B…）
+    "ai_context_consent": False,  # True 才允许把企业名称/金额摘要发送给 DeepSeek；默认仅本地规则
 }
 
 _dotenv_loaded = False
@@ -510,6 +511,11 @@ def now_text() -> str:
 
 def is_privacy_mode() -> bool:
     return bool(load_user_settings().get("privacy_mode"))
+
+
+def is_ai_context_consent() -> bool:
+    """是否允许把企业名称/金额摘要发送给 AI 服务；默认关闭。"""
+    return bool(load_user_settings().get("ai_context_consent"))
 
 
 def settings_snapshot() -> dict[str, Any]:

@@ -157,8 +157,11 @@ def get_filing(filing_id: str) -> dict[str, Any] | None:
     return _as_record(row) if row else None
 
 
-def update_status(filing_id: str, status: str) -> dict[str, Any]:
-    """推进申报状态（只允许 草稿 → 已确认 → 已申报 依次前进），返回更新后的记录。"""
+def update_status(filing_id: str, status: str, *, declaration_no: str = "") -> dict[str, Any]:
+    """推进申报状态（草稿 → 已确认 → 已申报），返回更新后的记录。
+
+    标记「已申报」必须提供电子税务局的申报编号/受理回执号；本系统不代用户申报。
+    """
     current = get_filing(filing_id)
     if current is None:
         raise KeyError(f"{TABLE_LABEL}中不存在编号 {filing_id}")
@@ -166,7 +169,14 @@ def update_status(filing_id: str, status: str) -> dict[str, Any]:
     old_status = _validate_status(current.get("status"))
     if _STATUS_ORDER[new_status] < _STATUS_ORDER[old_status]:
         raise ValueError(f"申报状态不能由「{old_status}」回退为「{new_status}」，请按草稿→已确认→已申报顺序推进")
-    updated = table(TABLE_NAME).update(filing_id, {"status": new_status})
+    if new_status == "已申报" and not str(declaration_no or current.get("declaration_no") or "").strip():
+        raise ValueError("标记已申报必须填写电子税务局的申报编号/受理回执号；系统不代你申报。")
+    patch: dict[str, Any] = {"status": new_status}
+    if str(declaration_no or "").strip():
+        patch["declaration_no"] = str(declaration_no).strip()
+    if new_status == "已申报":
+        patch["submitted_at"] = config.now_text()
+    updated = table(TABLE_NAME).update(filing_id, patch)
     log_filing(
         str(updated.get("period") or ""),
         str(updated.get("form_id") or ""),
@@ -191,6 +201,7 @@ def progress(period: Any) -> dict[str, Any]:
     filings = {str(row.get("form_id") or ""): row for row in list_filings(text)}
     items: list[dict[str, Any]] = []
     done = 0
+    prepared = 0
     submitted = 0
     for entry in checklist:
         form_id = str(entry.get("form_id") or "")
@@ -200,9 +211,11 @@ def progress(period: Any) -> dict[str, Any]:
             status = str(record.get("status") or "")
         else:
             status = "扣缴端申报" if external else "未生成"
-        if status in ("已确认", "已申报"):
-            done += 1
+        # 只有「已申报」才计入申报完成；「已确认」只是资料核对，不代表已向税局提交。
+        if status == "已确认":
+            prepared += 1
         if status == "已申报":
+            done += 1
             submitted += 1
         items.append(
             {
@@ -212,6 +225,8 @@ def progress(period: Any) -> dict[str, Any]:
                 "required": bool(entry.get("required")),
                 "external": external,
                 "note": str(entry.get("note") or ""),
+                "declaration_no": str((record or {}).get("declaration_no") or ""),
+                "submitted_at": str((record or {}).get("submitted_at") or ""),
                 "updated_at": str((record or {}).get("updated_at") or ""),
             }
         )
@@ -222,22 +237,43 @@ def progress(period: Any) -> dict[str, Any]:
         "period_label": period_label(text),
         "total": total,
         "done": done,
+        "prepared": prepared,
         "submitted": submitted,
         "percent": percent,
+        "prepared_percent": round(prepared / total * 100, 1) if total else 0.0,
         "items": items,
         "disclaimer": config.DISCLAIMER,
     }
 
 
-def mark_submitted(period: Any, form_id: str) -> dict[str, Any]:
-    """把某张申报表标记为「已申报」（不存在记录时按台账生成后保存）。"""
+def mark_submitted(
+    period: Any,
+    form_id: str,
+    *,
+    declaration_no: str = "",
+    receipt_note: str = "",
+    confirm: bool = False,
+) -> dict[str, Any]:
+    """把某张申报表标记为「已申报」。
+
+    安全约束：必须 ``confirm=True`` 且提供电子税务局申报编号/受理回执号；
+    本系统只记录用户已经完成的申报，不代用户提交。
+    """
     text = _validate_period(period)
     form_key = str(form_id or "").strip()
     if not form_key:
         raise ValueError("请提供报表编码 form_id")
+    if not confirm:
+        raise ValueError("请先确认你已在电子税务局提交申报，并勾选确认后再标记已申报。")
+    declaration = str(declaration_no or "").strip()
+    if not declaration:
+        raise ValueError("标记已申报必须填写电子税务局的申报编号/受理回执号；系统不代你申报。")
     existing = _find(text, form_key)
     if existing is not None:
-        return update_status(existing["id"], "已申报")
+        updated = update_status(existing["id"], "已申报", declaration_no=declaration)
+        if str(receipt_note or "").strip():
+            updated = _as_record(table(TABLE_NAME).update(existing["id"], {"receipt_note": str(receipt_note).strip()}))
+        return updated
 
     bundle: dict[str, Any] | None = None
     try:
@@ -267,7 +303,13 @@ def mark_submitted(period: Any, form_id: str) -> dict[str, Any]:
             "data": {"source": "manual"},
             "disclaimer": config.DISCLAIMER,
         }
-    return save_filing(bundle, status="已申报")
+    record = save_filing(bundle, status="已申报")
+    updated = table(TABLE_NAME).update(
+        record["id"],
+        {"declaration_no": declaration, "receipt_note": str(receipt_note or "").strip(), "submitted_at": config.now_text()},
+    )
+    log_filing(text, form_key, str(updated.get("form_name") or form_key), f"标记已申报，申报编号 {declaration}", "已申报")
+    return _as_record(updated)
 
 
 __all__ = [

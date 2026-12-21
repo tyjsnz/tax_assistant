@@ -28,7 +28,7 @@ FIELDS = [
     "retained_earnings_ending",
 ]
 MONEY_FIELDS = {field for field in FIELDS}
-NOTE = "录入余额 + 台账生成，仍需与总账/银行对账单核对"
+NOTE = "内部核对草稿（非申报表）；录入余额 + 台账生成，仍需与总账/银行对账单核对"
 
 
 def _text(value: Any) -> str:
@@ -86,11 +86,14 @@ def _balance_sheet(period: str, row: dict[str, Any], *, opening: bool = False) -
     current_assets = round(cash + ar + inventory + other_assets, 2)
     total_assets = round(current_assets + fixed, 2)
     liabilities = round(ap + tax + short_loan + other_liab, 2)
-    retained = _money(row.get("retained_earnings_ending")) if not opening else 0.0
-    if not opening and retained == 0:
+    retained_input = _money(row.get("retained_earnings_ending")) if not opening else 0.0
+    retained_plugged = False
+    if not opening and retained_input != 0:
+        retained = retained_input
+    else:
         retained = round(total_assets - liabilities - capital, 2)
-    if opening:
-        retained = round(total_assets - liabilities - capital, 2)
+        retained_plugged = True
+    retained_name = "未分配利润（倒挤）" if retained_plugged else "未分配利润"
     equity = round(capital + retained, 2)
     total = round(liabilities + equity, 2)
     rows = [
@@ -108,14 +111,14 @@ def _balance_sheet(period: str, row: dict[str, Any], *, opening: bool = False) -
         _line("12", "其他负债", other_liab),
         _line("13", "负债合计", liabilities),
         _line("14", "实收资本", capital),
-        _line("15", "未分配利润", retained),
+        _line("15", retained_name, retained),
         _line("16", "所有者权益合计", equity),
         _line("17", "负债和所有者权益总计", total, highlight=True),
     ]
     if not has and not opening:
         # 没有录入时沿用台账估算的货币资金，避免全 0
         pass
-    return {"rows": rows, "total_assets": total_assets, "liabilities": liabilities, "equity": equity, "total": total, "retained": retained, "cash": cash}
+    return {"rows": rows, "total_assets": total_assets, "liabilities": liabilities, "equity": equity, "total": total, "retained": retained, "retained_plugged": retained_plugged, "cash": cash}
 
 
 def _categorize(transaction: dict[str, Any]) -> str:
@@ -149,7 +152,7 @@ def _cash_flow(period: str, row: dict[str, Any], computed: dict[str, Any]) -> di
     net = round(op_net + inv_net + fin_net, 2)
     cash_opening = _money(row.get("cash_opening"))
     cash_ending = _money(row.get("cash_ending"))
-    if cash_ending == 0:
+    if cash_ending == 0 and not _has_inputs(row):
         cash_ending = round(cash_opening + net, 2)
     rows = [
         _line("1", "销售商品、提供劳务收到的现金", buckets["operating_in"]),
@@ -198,6 +201,13 @@ def build_statement(period: str) -> dict[str, Any]:
     income_ytd = fin_report._income_statement(computed["ytd_amounts"])
     cash_flow = _cash_flow(quarter, row, computed)
     checks = _checklist(closing, opening, cash_flow, row, computed)
+    warnings: list[str] = []
+    if not _has_inputs(row):
+        warnings.append("尚未录入期初/期末余额：资产负债表、现金流量表为台账估算，不能作为正式报表或申报表。")
+    if closing.get("retained_plugged"):
+        warnings.append("未分配利润为倒挤数（资产−负债−实收资本），请核对期初、往来和利润后再使用。")
+    if not cash_flow["count"]:
+        warnings.append("本期没有银行流水：现金流量表为空，不能证明银行余额。")
     return {
         "period": quarter,
         "period_label": period_label(quarter),
@@ -210,6 +220,14 @@ def build_statement(period: str) -> dict[str, Any]:
         "cash_flow": cash_flow,
         "checks": checks,
         "note": NOTE,
+        "warnings": warnings,
+        "risk_notes": [
+            "本表是内部核对草稿，不是电子税务局标准财务报表，不能直接作为申报表。",
+            "现金流量表按银行流水方向和摘要关键词简化分类，内部转账、借款、设备投资等需人工核对。",
+            "应收/应付余额来自手工录入，未自动与应收应付登记/银行流水勾稽；请会计复核。",
+        ],
+        "is_estimate": not _has_inputs(row),
+        "is_formal_statement": False,
         "disclaimer": config.DISCLAIMER,
     }
 
@@ -226,6 +244,9 @@ def _checklist(closing: dict[str, Any], opening: dict[str, Any], cash_flow: dict
         add("货币资金与录入期末余额一致", True, f"期末货币资金 {closing['cash']:.2f} 元")
     else:
         add("货币资金已按台账估算", False, "未录入银行余额，建议到银行对账单核对后录入")
+    if closing.get("retained_plugged"):
+        add("未分配利润非倒挤数", False, "未分配利润为倒挤数，请核对期初、往来款和本期利润")
+    add("本表不是正式申报表", True, "内部核对草稿；正式报送前请会计按电子税务局格式复核")
     add("现金流量净增加 = 期末 - 期初", abs(cash_flow["opening"] + cash_flow["net"] - cash_flow["ending"]) < 0.01, f"净增加 {cash_flow['net']:.2f} 元")
     if cash_flow["count"] == 0:
         add("银行流水已导入", False, "本期没有银行流水，现金流量表为空")
@@ -248,7 +269,7 @@ def export_statement(period: str, path: str | Path | None = None) -> Path:
     def write_sheet(name: str, headers: list[str], rows: list[list[Any]]) -> None:
         sheet = workbook.active if workbook.sheetnames == ["Sheet"] else workbook.create_sheet()
         sheet.title = name
-        sheet.append([f"{data['company'].get('name') or ''} · {name} · {data['period']}"])
+        sheet.append([f"{data['company'].get('name') or ''} · {name} · {data['period']}（内部核对草稿，非申报表）"])
         sheet["A1"].font = title_font
         sheet.append(headers)
         for cell in sheet[2]:

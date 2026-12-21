@@ -31,7 +31,7 @@ _SYSTEM_TEMPLATE = """你是「税小智」，一个专业的中国税务助手�
 - 企业名称：{company_name}
 - 纳税人类型：{taxpayer_type}
 - 行业：{industry}
-- 经营规模：季度含税流水 ＜ 30 万元（不含税销售额通常不超过 30 万元免税额度）
+- 经营规模：{business_scale}
 - 主管税务机关：{tax_authority}
 - 适用优惠：小规模纳税人增值税免税与 3% 减按 1%、「六税两费」减半、小型微利企业 5% 实际税负、
   研发费用 100% 加计扣除
@@ -115,9 +115,13 @@ def build_system_prompt(
     data = dict(_default_company())
     if company:
         data.update(company)
+    business_scale = "以用户提供/台账实际数据为准，不预设季度流水金额或免税资格"
+    if not config.is_ai_context_consent():
+        business_scale = "未授权发送具体经营数据；不要假设季度流水或免税资格"
     prompt = _SYSTEM_TEMPLATE.format(
         company_name=str(data.get("name") or config.COMPANY["name"]),
         taxpayer_type=str(data.get("taxpayer_type") or "小规模纳税人"),
+        business_scale=business_scale,
         industry=str(data.get("industry") or "网络科技"),
         tax_authority=str(data.get("tax_authority") or "主管税务机关"),
         policy_basis=_policy_basis_text(policy),

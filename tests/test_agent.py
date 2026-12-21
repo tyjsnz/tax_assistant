@@ -530,10 +530,14 @@ def test_calc_vat_tool_boundary():
 
 
 def test_calc_corp_tax_tool():
+    # 未确认从业人数/资产总额时，不再默认按小型微利 5%，按 25% 估算。
     result = call_tool("calc_corp_tax", {"annual_profit": 200000, "period": "2026"})
     assert result["ok"] is True
-    assert result["data"]["effective_rate"] == 0.05
-    assert result["data"]["corp_tax"] == 10000.0
+    assert result["data"]["effective_rate"] == 0.25
+    assert result["data"]["corp_tax"] == 50000.0
+    confirmed = call_tool("calc_corp_tax", {"annual_profit": 200000, "period": "2026", "employees": 5, "total_assets": 1000000})
+    assert confirmed["data"]["effective_rate"] == 0.05
+    assert confirmed["data"]["corp_tax"] == 10000.0
 
 
 def test_rd_tool_from_empty_ledger():
@@ -835,11 +839,20 @@ def test_local_reply_chat_fallback():
 
 
 def test_build_context():
+    config.save_user_settings({"ai_context_consent": True})
     context = orchestrator.build_context()
     assert "企业信息" in context
     assert config.COMPANY["name"] in context
     assert "政策" in context
     assert "本季度" in context or "台账" in context
+
+
+def test_build_context_redacts_without_consent():
+    config.save_user_settings({"ai_context_consent": False})
+    context = orchestrator.build_context()
+    assert config.COMPANY["name"] not in context
+    assert "未授权" in context
+    assert "本季度台账摘要" not in context
 
 
 def test_run_turn_without_key():
@@ -889,6 +902,7 @@ class _FakeChatClient:
 
 
 def test_run_turn_with_fake_client(monkeypatch):
+    config.save_user_settings({"ai_context_consent": True})
     fake = _FakeChatClient()
     monkeypatch.setattr(orchestrator, "get_client", lambda api_key=None, model=None: fake)
     result = orchestrator.run_turn("这个季度开了8万普票，增值税怎么算？")
@@ -904,6 +918,7 @@ def test_run_turn_with_fake_client(monkeypatch):
 
 
 def test_run_turn_api_error_falls_back(monkeypatch):
+    config.save_user_settings({"ai_context_consent": True})
     class BrokenClient:
         configured = True
         model = "fake"
@@ -1092,3 +1107,13 @@ def test_stream_uses_published_qa_knowledge():
     events = list(orchestrator.run_turn_stream(question))
     assert events[0]["source"] == "knowledge"
     assert answer in events[-1]["reply"]
+
+
+def test_run_turn_requires_ai_consent(monkeypatch):
+    config.save_user_settings({"ai_context_consent": False})
+    fake = _FakeChatClient()
+    monkeypatch.setattr(orchestrator, "get_client", lambda api_key=None, model=None: fake)
+    result = orchestrator.run_turn("这个季度开了8万普票，增值税怎么算？")
+    assert result["used_llm"] is False
+    assert "授权" in result["error"]
+    assert fake.calls == 0

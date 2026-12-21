@@ -31,6 +31,7 @@ from ledger.audit import log_calculation
 from ledger.expense_ledger import period_totals as expense_period_totals
 from ledger.income_ledger import period_totals as income_period_totals
 from ledger.reports import normalize_quarter, quarterly_summary
+from ledger import settlement as settlement_ledger
 from ledger.rd_auxiliary import ytd_summary as rd_ytd_summary
 from filing.guide import build_guide
 from filing.validator import validate_bundle
@@ -133,6 +134,15 @@ def _compute(period: Any) -> dict[str, Any]:
     ytd_profit = round2(sum(item["profit"] for item in stats))
     rd_ytd = rd_ytd_summary(quarter)
 
+    # 小型微利条件：读取年度输入中的从业人数、资产总额、限制行业；未填写时不得默认符合。
+    try:
+        annual_inputs = settlement_ledger.get_annual_inputs(year) or {}
+    except Exception:  # noqa: BLE001
+        annual_inputs = {}
+    employees = annual_inputs.get("employees")
+    total_assets = annual_inputs.get("total_assets")
+    is_restricted = bool(annual_inputs.get("is_restricted_industry"))
+
     # 本年累计已预缴税额：按前几个季度的预缴结果逐季累计
     paid = 0.0
     for index in range(1, current_index):
@@ -146,6 +156,9 @@ def _compute(period: Any) -> dict[str, Any]:
             paid,
             period=quarters[index - 1],
             rd_cost_ytd=prior_rd_cost,
+            employees=employees,
+            total_assets=total_assets,
+            is_restricted_industry=is_restricted,
         )
         paid = round2(paid + prior["prepay_payable"])
 
@@ -155,6 +168,9 @@ def _compute(period: Any) -> dict[str, Any]:
         paid,
         period=quarter,
         rd_cost_ytd=rd_ytd["rd_cost"],
+        employees=employees,
+        total_assets=total_assets,
+        is_restricted_industry=is_restricted,
     )
     taxable = round2(calc["taxable_income_ytd"])
     standard_tax = round2(taxable * 0.25)
@@ -194,6 +210,8 @@ def _compute(period: Any) -> dict[str, Any]:
         },
         "calc": calc,
         "line_values": line_values,
+        "warnings": list(calc.get("warnings") or []),
+        "small_low_profit_check": calc.get("small_low_profit_check") or {},
     }
 
 
@@ -253,6 +271,12 @@ def build_cit_prepay(period: Any) -> dict[str, Any]:
         "checks": [],
         "summary": {"level": "PASS", "text": ""},
         "guide": [],
+        "warnings": list(computed.get("warnings") or []),
+        "risk_notes": [
+            "季度预缴按台账利润估算，未考虑纳税调整、以前年度亏损、不征税收入/免税收入等；不能直接当作 A 类申报表。",
+            "小型微利企业需同时满足：年应纳税所得额≤300万、从业人数≤300、资产总额≤5000万、非限制/禁止行业；人数/资产按全年季度平均值，需在年度数据中填写确认。",
+            "研发加计扣除在预缴阶段的适用时点按政策执行；本表按年初至今估算，请与主管税务机关/会计确认。",
+        ],
         "data": {
             "quarter_profit": computed["quarter_profit"],
             "ytd_profit": computed["ytd_profit"],

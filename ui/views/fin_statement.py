@@ -101,7 +101,7 @@ def _render_statement(period: str, data: dict) -> None:
 def render() -> None:
     ui.page_header(
         "财务报表",
-        "录入银行、应收应付等余额，生成资产负债表、利润表和简化现金流量表；导出标准 Excel 草稿。",
+        "录入银行、应收应付等余额，生成内部核对草稿（非申报表）；不能替代正式财务报表。",
         icon="📊",
     )
     current = current_quarter()
@@ -115,8 +115,10 @@ def render() -> None:
         st.error(f"生成报表失败：{exc}")
         theme.disclaimer()
         return
+    for warning in data.get("warnings") or []:
+        st.warning(warning, icon="⚠️")
     _render_statement(period, data)
-    if st.button("📤 生成标准 Excel 草稿", key="fin_statement_export", width="stretch"):
+    if st.button("📤 生成内部核对 Excel（非申报表）", key="fin_statement_export", width="stretch"):
         try:
             path = fin_statement.export_statement(period)
             st.session_state["_fin_statement_export"] = str(path)
@@ -132,6 +134,8 @@ def render() -> None:
             mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             key="fin_statement_download",
         )
-    st.caption("报表为草稿，正式申报前请与总账、银行对账单、发票、工资表核对。")
+    for note in data.get("risk_notes") or []:
+        st.caption("风险提示：" + str(note))
+    st.caption("本页是内部核对草稿，不是电子税务局标准申报表；正式申报前请与总账、银行对账单、发票、工资表核对，并由会计复核。")
     theme.disclaimer()
 

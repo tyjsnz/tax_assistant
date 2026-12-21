@@ -264,6 +264,12 @@ def _render_inputs_form(year: str, annual: dict, record: dict) -> None:
                 disabled=not override_rd,
             )
         note = st.text_input("备注", value=note_default, key=f"settlement_note_{year}")
+        if int(employees) <= 0 or float(total_assets) <= 0:
+            st.warning(
+                "从业人数和资产总额必须填写（按全年季度平均值），否则系统不会按小型微利 5% 计算；"
+                "未填写时按 25% 估算。",
+                icon="⚠️",
+            )
         submitted = st.form_submit_button("💾 保存年度输入", type="primary", width="content")
     if not submitted:
         return

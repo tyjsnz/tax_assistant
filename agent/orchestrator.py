@@ -118,18 +118,29 @@ def _ledger_snapshot() -> tuple[list[str], dict[str, Any]]:
 
 
 def build_context() -> str:
-    """构建 System Prompt 的实时上下文：企业画像、政策参数、台账摘要、最近截止日。"""
+    """构建 System Prompt 的实时上下文：企业画像、政策参数、台账摘要、最近截止日。
+
+    未开启 ``ai_context_consent`` 时不发送企业名称、税号、客户、金额摘要；AI 服务
+    在 ``run_turn`` 中也会回退为本地规则模式，避免“本地优先”变成误宣传。
+    """
     parts: list[str] = []
-    try:
-        company = config.get_company()
+    consent = config.is_ai_context_consent()
+    if not consent:
         parts.append(
-            "【企业信息】"
-            f"{company.get('name')}（{company.get('taxpayer_type')}，{company.get('industry')}）；"
-            f"主管税务机关：{company.get('tax_authority')}；"
-            f"今天：{config.today().isoformat()}。"
+            "【企业信息】用户未授权将企业名称/税号/金额摘要发送给 AI；"
+            "请只用公开政策和通用规则回答，不要猜测企业的具体金额或客户。"
         )
-    except Exception:  # noqa: BLE001
-        pass
+    else:
+        try:
+            company = config.get_company()
+            parts.append(
+                "【企业信息】"
+                f"{company.get('name')}（{company.get('taxpayer_type')}，{company.get('industry')}）；"
+                f"主管税务机关：{company.get('tax_authority')}；"
+                f"今天：{config.today().isoformat()}。"
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     try:
         quarter = engine.current_quarter()
@@ -144,12 +155,13 @@ def build_context() -> str:
     except Exception:  # noqa: BLE001
         pass
 
-    try:
-        ledger_lines, _ = _ledger_snapshot()
-        if ledger_lines:
-            parts.append("【本季度台账摘要】\n" + "\n".join(ledger_lines))
-    except Exception:  # noqa: BLE001
-        pass
+    if consent:
+        try:
+            ledger_lines, _ = _ledger_snapshot()
+            if ledger_lines:
+                parts.append("【本季度台账摘要】\n" + "\n".join(ledger_lines))
+        except Exception:  # noqa: BLE001
+            pass
 
     try:
         next_item = engine.next_deadline()
@@ -689,7 +701,10 @@ def _build_messages(
     *,
     extra_context: str = "",
 ) -> list[dict[str, Any]]:
-    system = build_system_prompt() + "\n\n" + build_context()
+    company = config.get_company()
+    if not config.is_ai_context_consent():
+        company = {**company, "name": "某企业（已脱敏）", "tax_authority": "已脱敏", "industry": "已脱敏"}
+    system = build_system_prompt(company=company) + "\n\n" + build_context()
     if extra_context:
         system += "\n\n" + extra_context
     messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
@@ -737,6 +752,17 @@ def run_turn(
         result = local_reply(text)
         result["intent"] = intent_info["intent"]
         result["error"] = "未配置 DeepSeek API Key，已使用本地规则模式回答（算税、台账、政策检索不受影响）。"
+        return result
+
+    # ---- 隐私门禁：未授权 AI 数据共享时，即使有 Key 也不发送财务数据 ----
+    if not config.is_ai_context_consent():
+        result = local_reply(text)
+        result["intent"] = intent_info["intent"]
+        result["used_llm"] = False
+        result["error"] = (
+            "未开启「允许 AI 发送企业名称/金额摘要」授权，已使用本地规则模式；"
+            "请到设置页开启并阅读说明后再使用 DeepSeek 对话。"
+        )
         return result
 
     messages = _build_messages(history, text)

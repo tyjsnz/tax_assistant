@@ -20,6 +20,7 @@ import streamlit as st
 
 import config
 import ledger
+from compliance import company_profile
 from engine import completion_checklist, current_quarter, format_date_cn, period_label, quarter_options
 from ui.components import downloads
 from ui.components import archive_api as AA, cache, formatting as F, runtime, theme, ui
@@ -173,11 +174,15 @@ def _save_filing(bundle: dict, status: str) -> dict:
     return _fallback_save(bundle, status)
 
 
-def _mark_submitted(period: str, form_id: str) -> dict:
+def _mark_submitted(period: str, form_id: str, declaration_no: str, receipt_note: str = "", confirm: bool = False) -> dict:
     modules = _modules()
     progress = modules["progress"]
     if progress is not None and hasattr(progress, "mark_submitted"):
-        return progress.mark_submitted(period, form_id)
+        return progress.mark_submitted(
+            period, form_id, declaration_no=declaration_no, receipt_note=receipt_note, confirm=confirm
+        )
+    if not confirm or not declaration_no.strip():
+        raise ValueError("标记已申报需要确认并填写申报编号/回执号。")
     bundle = _bundle_of(period, form_id)
     if bundle:
         return _fallback_save(bundle, "已申报")
@@ -199,7 +204,8 @@ def _progress(period: str) -> dict:
         rows = [row for row in ledger.table("filings").read() if str(row.get("period")) == str(period)]
     except Exception:  # noqa: BLE001
         rows = []
-    done_ids = {str(row.get("form_id")) for row in rows if str(row.get("status")) in {"已确认", "已申报"}}
+    done_ids = {str(row.get("form_id")) for row in rows if str(row.get("status")) == "已申报"}
+    prepared_ids = {str(row.get("form_id")) for row in rows if str(row.get("status")) == "已确认"}
     items = [
         {
             "form_id": item["form_id"],
@@ -217,11 +223,13 @@ def _progress(period: str) -> dict:
         for item in checklist
     ]
     done = len(done_ids & {item["form_id"] for item in items})
+    prepared = len(prepared_ids & {item["form_id"] for item in items})
     total = len(items) or 1
     return {
         "period": period,
         "total": len(items),
         "done": done,
+        "prepared": prepared,
         "percent": int(round(done / total * 100)),
         "items": items,
     }
@@ -555,20 +563,16 @@ def _render_bundle_actions(bundle: dict, period: str) -> None:
     form_id = str(bundle.get("form_id") or "")
     status = str(bundle.get("status") or "草稿")
     st.caption(f"当前状态：{F.status_icon(status)} {status}")
-    cols = st.columns(3)
+    cols = st.columns(2)
     actions = [
         ("💾 保存草稿", "草稿", cols[0], f"filing_save_{form_id}"),
-        ("✅ 标记已确认", "已确认", cols[1], f"filing_confirm_{form_id}"),
-        ("📤 标记已申报", "已申报", cols[2], f"filing_submit_{form_id}"),
+        ("✅ 标记已确认（不代表已申报）", "已确认", cols[1], f"filing_confirm_{form_id}"),
     ]
     for label, target_status, column, key in actions:
         with column:
             if st.button(label, key=key, width="stretch"):
                 try:
-                    if target_status == "已申报":
-                        _mark_submitted(period, form_id)
-                    else:
-                        _save_filing(bundle, target_status)
+                    _save_filing(bundle, target_status)
                 except Exception as exc:  # noqa: BLE001
                     ui.failure(f"更新申报状态失败：{label}", exc)
                 else:
@@ -580,6 +584,36 @@ def _render_bundle_actions(bundle: dict, period: str) -> None:
                     cache.clear()
                     _flash(f"{bundle.get('form_name')} 状态已更新为「{target_status}」")
                     st.rerun()
+    if status == "已申报":
+        st.success(
+            f"已登记申报编号：{bundle.get('declaration_no') or '—'}；本系统只记录状态，实际申报/缴款以电子税务局为准。",
+            icon="📤",
+        )
+    with st.expander("📤 已申报登记（需电子税务局申报编号/回执）", expanded=False):
+        st.caption(
+            "只有你已经在电子税务局提交该报表并拿到申报编号/受理回执后，才填写这里。"
+            "「已确认」不是「已申报」，本系统不会替你提交申报或缴款。"
+        )
+        declaration_no = st.text_input("申报编号/受理回执号", key=f"filing_decl_{form_id}")
+        receipt_note = st.text_input("回执/缴款备注（可选）", key=f"filing_receipt_{form_id}")
+        confirmed = st.checkbox("我确认已在电子税务局提交该申报表", key=f"filing_submit_confirm_{form_id}")
+        if st.button(
+            "📤 保存为已申报", key=f"filing_submit_{form_id}", width="stretch",
+            disabled=not confirmed or not declaration_no.strip(),
+        ):
+            try:
+                _mark_submitted(period, form_id, declaration_no, receipt_note, confirm=confirmed)
+            except Exception as exc:  # noqa: BLE001
+                ui.failure("标记已申报失败", exc)
+            else:
+                bundle["status"] = "已申报"
+                stored = st.session_state.get(STATE_BUNDLES, {}).get(period) or []
+                for item in stored:
+                    if str(item.get("form_id")) == form_id:
+                        item["status"] = "已申报"
+                cache.clear()
+                _flash(f"{bundle.get('form_name')} 已登记为「已申报」，申报编号 {declaration_no.strip()}。")
+                st.rerun()
 
 
 def _render_bundle(bundle: dict, check: dict, period: str, index: int) -> None:
@@ -595,6 +629,10 @@ def _render_bundle(bundle: dict, check: dict, period: str, index: int) -> None:
         )
         summary = bundle.get("summary") or {}
         ui.status_alert(summary.get("level") or level, summary.get("text") or "申报表已生成，请逐栏核对。")
+        for warning in bundle.get("warnings") or []:
+            st.warning(warning, icon="⚠️")
+        for note in bundle.get("risk_notes") or []:
+            st.caption("风险提示：" + str(note))
 
         for section in bundle.get("sections") or []:
             st.markdown(f"**{section.get('title') or '申报表'}**")
@@ -626,15 +664,21 @@ def _render_progress(period: str, bundles: Sequence[dict]) -> None:
     percent = max(0, min(100, int(progress.get("percent") or 0)))
     done = int(progress.get("done") or 0)
     total = int(progress.get("total") or 0)
-    ui.section("📈 申报进度", f"{period_label(period)} 申报事项完成情况（已确认 / 已申报计入完成）。")
-    st.progress(percent / 100, text=f"完成 {done}/{total} · {percent}%")
+    prepared = int(progress.get("prepared") or 0)
+    ui.section("📈 申报进度", f"{period_label(period)} 申报事项：仅「已申报」计入完成，「已确认」只是资料已核对。")
+    st.progress(percent / 100, text=f"已申报 {done}/{total} · {percent}%")
     ui.metric_row(
         [
             {"label": "申报事项总数", "value": f"{total}"},
-            {"label": "已完成", "value": f"{done}"},
+            {"label": "已申报（有编号）", "value": f"{done}"},
+            {"label": "已确认待申报", "value": f"{prepared}"},
             {"label": "待办理", "value": f"{max(total - done, 0)}"},
         ],
-        columns=3,
+        columns=4,
+    )
+    st.warning(
+        "这是本地记录，不代表电子税务局已受理或已缴款；请以申报回执、申报编号和完税凭证为准。",
+        icon="⚠️",
     )
 
     checklist = completion_checklist(period)
@@ -655,7 +699,7 @@ def _render_progress(period: str, bundles: Sequence[dict]) -> None:
     with st.container(border=True):
         st.markdown("**申报完成清单**")
         st.dataframe(pd.DataFrame(frames), hide_index=True, width="stretch")
-        st.caption("完成清单由 engine.completion_checklist 生成；状态来自本地申报记录。")
+        st.caption("完成清单由 engine.completion_checklist 生成；状态来自本地记录；仅「已申报」表示用户已登记申报编号。")
 
     filings = _list_filings(period)
     if filings:
@@ -1058,6 +1102,11 @@ def render() -> None:
     )
     explainers.basics()
     _show_flash()
+    profile = company_profile()
+    for blocker in profile.get("blockers") or []:
+        st.error(blocker, icon="⛔")
+    for warning in profile.get("warnings") or []:
+        st.warning(warning, icon="⚠️")
 
     modules = _modules()
     if modules["registry"] is None:
@@ -1070,7 +1119,10 @@ def render() -> None:
         period = st.selectbox("税款所属期", periods, index=default_index, key="filing_period")
     with cols[1]:
         st.write("")
-        if st.button("🔄 生成申报表", key="filing_generate", type="primary", width="stretch"):
+        if st.button(
+            "🔄 生成申报表", key="filing_generate", type="primary", width="stretch",
+            disabled=not profile.get("can_calculate"),
+        ):
             _generate(period)
     with cols[2]:
         st.write("")

@@ -223,7 +223,7 @@ class TestVAT:
 class TestCorpTax:
     def test_small_profit_5pct(self):
         """年利润 20 万、研发 5 万 → 应纳税所得额 15 万，5%。"""
-        result = calc_corp_tax(annual_profit=200000, rd_cost=50000)
+        result = calc_corp_tax(annual_profit=200000, rd_cost=50000, employees=10, total_assets=1_000_000)
         assert result["effective_rate"] == pytest.approx(0.05)
         assert result["taxable_income"] == pytest.approx(150000.0)
         assert result["corp_tax"] == pytest.approx(7500.0)
@@ -237,7 +237,7 @@ class TestCorpTax:
         assert result["qualifies_small_low_profit"] is False
 
     def test_exact_3million_still_small(self):
-        result = calc_corp_tax(annual_profit=3000000, rd_cost=0)
+        result = calc_corp_tax(annual_profit=3000000, rd_cost=0, employees=10, total_assets=1_000_000)
         assert result["qualifies_small_low_profit"] is True
         assert result["corp_tax"] == pytest.approx(150000.0)
 
@@ -253,7 +253,7 @@ class TestCorpTax:
 
     def test_revenue_cost_input(self):
         """可用收入-成本计算利润。"""
-        result = calc_corp_tax(annual_revenue_exclusive=1000000, annual_cost=600000, rd_cost=100000)
+        result = calc_corp_tax(annual_revenue_exclusive=1000000, annual_cost=600000, rd_cost=100000, employees=10, total_assets=1_000_000)
         assert result["annual_profit"] == pytest.approx(400000.0)
         assert result["taxable_income"] == pytest.approx(300000.0)
         assert result["corp_tax"] == pytest.approx(15000.0)
@@ -302,7 +302,7 @@ class TestCITPrepay:
         assert any("多缴" in warning for warning in result["warnings"])
 
     def test_first_prepay(self):
-        result = calc_cit_prepay(quarter_profit=80000, ytd_profit=80000, period="2026Q1")
+        result = calc_cit_prepay(quarter_profit=80000, ytd_profit=80000, employees=5, total_assets=1_000_000, period="2026Q1")
         assert result["cit_accrued"] == pytest.approx(4000.0)
         assert result["prepay_payable"] == pytest.approx(4000.0)
 

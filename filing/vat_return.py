@@ -19,12 +19,14 @@ from __future__ import annotations
 from typing import Any
 
 import config
+from compliance import require_vat_supported
 from engine import calc_vat, period_label, quarter_range, round2, yuan
 from ledger import income_ledger
 from ledger.audit import log_calculation
 from ledger.reports import normalize_quarter
 from filing.guide import build_guide
 from filing.validator import validate_bundle
+from filing import vat_sales
 
 FORM_ID = "VAT_QUARTERLY"
 FORM_NAME = "增值税及附加税费申报表（小规模纳税人适用）"
@@ -60,8 +62,9 @@ def _line(
 def _normalize_income_totals(period: str, income_totals: dict[str, Any] | None) -> tuple[dict[str, Any], bool]:
     """规范化收入汇总数据；返回 ``(数据, 是否为手工指定)``。"""
     if income_totals is None:
-        data = dict(income_ledger.period_totals(period))
-        data["source"] = "ledger"
+        data = dict(vat_sales.collect_sales_totals(period))
+        data.setdefault("warnings", [])
+        data.setdefault("reconciliation", {})
         return data, False
     if not isinstance(income_totals, dict):
         raise ValueError("income_totals 必须是 dict")
@@ -87,6 +90,8 @@ def _normalize_income_totals(period: str, income_totals: dict[str, Any] | None) 
         "count": int(income_totals.get("count") or 0),
         "by_invoice_type": by_invoice_type,
         "source": "manual",
+        "warnings": ["本期销售额为手工指定，未与发票池/收入台账自动核对；请确认开票日期与纳税义务时间。"],
+        "reconciliation": {"source": "manual"},
     }
     return data, True
 
@@ -103,6 +108,8 @@ def _compute(period: Any, income_totals: dict[str, Any] | None = None) -> dict[s
         "end": data["end"],
         "income_totals": data,
         "manual_input": manual,
+        "warnings": list(data.get("warnings") or []),
+        "reconciliation": dict(data.get("reconciliation") or {}),
         "calc": calc,
         "expected_lines": {
             "1": round2(calc["return_lines"]["line_1_taxable_sales"]),
@@ -272,6 +279,8 @@ def build_vat_return(period: Any, *, income_totals: dict[str, Any] | None = None
     dict：统一「申报表 bundle」结构（sections / totals / calc / checks / summary / guide /
     data / disclaimer 等字段齐全）。
     """
+    # P0-5：身份/申报周期/地区不满足时直接拦住，不用默认税率硬算。
+    profile = require_vat_supported()
     computed = _compute(period, income_totals)
     calc = computed["calc"]
     totals = computed["income_totals"]
@@ -318,10 +327,18 @@ def build_vat_return(period: Any, *, income_totals: dict[str, Any] | None = None
         "checks": [],
         "summary": {"level": "PASS", "text": ""},
         "guide": [],
+        "warnings": list(computed.get("warnings") or []) + list(profile.get("warnings") or []),
+        "profile": profile,
+        "risk_notes": [
+            "增值税按销项发票开票日期 + 未开票收入台账日期归集；请确认纳税义务发生时间与发票归属期。",
+            "未导入发票或发票未入账时，请先核对“发票池/收入台账/申报表”三方差额，再提交申报。",
+        ],
         "data": {
             "income_totals": totals,
             "by_invoice_type": totals.get("by_invoice_type") or {},
             "source": totals.get("source") or "ledger",
+            "reconciliation": computed.get("reconciliation") or {},
+            "warnings": computed.get("warnings") or [],
             "start": computed["start"],
             "end": computed["end"],
             "levy_rate": calc["levy_rate"],

@@ -28,16 +28,24 @@ def _small_low_profit_check(
 ) -> dict[str, Any]:
     """小型微利企业三项条件判定。"""
     income_ok = taxable_income <= params["small_low_profit_threshold"]
-    employees_ok = True if employees is None else int(employees) <= params["employee_threshold"]
-    assets_ok = True if total_assets is None else float(total_assets) <= params["asset_threshold"]
+    # 从业人数、资产总额是小型微利企业的法定条件，缺失/0 不能默认“符合”。
+    # 0 既可能是未填写默认值，也可能不真实，必须要求用户明确填写后才能判定。
+    employees_value = None if employees is None else int(employees)
+    assets_value = None if total_assets is None else float(total_assets)
+    employees_ok = employees_value is not None and employees_value > 0 and employees_value <= params["employee_threshold"]
+    assets_ok = assets_value is not None and assets_value > 0 and assets_value <= params["asset_threshold"]
     industry_ok = not is_restricted_industry
     qualifies = income_ok and employees_ok and assets_ok and industry_ok
     reasons: list[str] = []
     if not income_ok:
         reasons.append(f"年应纳税所得额超过 {params['small_low_profit_threshold']:,.0f} 元")
-    if not employees_ok:
+    if employees_value is None or employees_value <= 0:
+        reasons.append("未提供/未确认从业人数")
+    elif not employees_ok:
         reasons.append(f"从业人数超过 {params['employee_threshold']} 人")
-    if not assets_ok:
+    if assets_value is None or assets_value <= 0:
+        reasons.append("未提供/未确认资产总额")
+    elif not assets_ok:
         reasons.append(f"资产总额超过 {params['asset_threshold']:,.0f} 元")
     if not industry_ok:
         reasons.append("属于国家限制或禁止行业")
@@ -131,7 +139,9 @@ def calc_corp_tax(
         is_restricted_industry,
         params,
     )
-    qualifies = check["qualifies"] if is_small_low_profit is None else bool(is_small_low_profit)
+    qualifies = check["qualifies"] if is_small_low_profit is None else (bool(is_small_low_profit) and check["qualifies"])
+    if is_small_low_profit is True and not check["qualifies"]:
+        warnings.append("已要求按小型微利计算，但从业人数/资产总额/行业条件未满足或未确认，不能享受 5%；已按 25% 计算。")
     standard_rate = Decimal(str(params["cit_standard_rate"]))
     small_rate = Decimal(str(params["small_low_profit_rate"]))
     effective_rate = small_rate if qualifies else standard_rate
@@ -209,7 +219,9 @@ def calc_cit_prepay(
     if taxable_ytd < 0:
         taxable_ytd = Decimal("0.00")
     check = _small_low_profit_check(round2(taxable_ytd), employees, total_assets, is_restricted_industry, params)
-    qualifies = check["qualifies"] if is_small_low_profit is None else bool(is_small_low_profit)
+    qualifies = check["qualifies"] if is_small_low_profit is None else (bool(is_small_low_profit) and check["qualifies"])
+    if is_small_low_profit is True and not check["qualifies"]:
+        warnings.append("已要求按小型微利计算，但从业人数/资产总额/行业条件未满足或未确认，不能享受 5%；已按 25% 计算。")
     rate = Decimal(str(params["small_low_profit_rate"])) if qualifies else Decimal(str(params["cit_standard_rate"]))
     accrued = (taxable_ytd * rate).quantize(Decimal("0.01"))
     payable = accrued - ytd_paid_d

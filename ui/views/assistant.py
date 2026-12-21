@@ -36,6 +36,18 @@ def _save_model() -> None:
 
 def _offline_notice() -> None:
     if config.is_ai_configured():
+        if config.is_ai_context_consent():
+            st.warning(
+                "AI 数据共享授权已开启：企业名称、行业、主管税务机关、本季度收入/费用/利润/增值税/研发金额摘要"
+                "会发送给 DeepSeek；可在「⚙️ 设置 → AI 数据共享授权」关闭。",
+                icon="🤖",
+            )
+        else:
+            st.info(
+                "已配置 DeepSeek API Key，但「AI 数据共享授权」默认关闭："
+                "当前仍使用本地规则模式，不发送企业/金额数据。到设置页开启授权后才启用完整 AI 对话。",
+                icon="🔒",
+            )
         st.caption(
             f"已连接 DeepSeek：{config.mask_key()} · 当前模型 {config.get_llm_config().get('model')}"
         )
