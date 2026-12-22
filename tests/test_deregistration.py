@@ -44,3 +44,13 @@ def test_deregistration_external_items_are_not_green():
         assert item["external"] is True
         assert item["status"] == "warn"
         assert "需外部确认" in item["detail"]
+
+
+def test_simple_and_general_steps_are_different():
+    simple = {s["key"]: s for s in deregistration.steps_for("简易注销")}
+    general = {s["key"]: s for s in deregistration.steps_for("一般注销")}
+    assert simple["market_deregister"]["summary"] != general["market_deregister"]["summary"]
+    assert "20 日" in simple["market_deregister"]["summary"]
+    assert "45 日" in general["market_deregister"]["summary"]
+    assert "清算组" in simple["decision"]["summary"] or "无需成立清算组" in simple["decision"]["summary"]
+    assert "清算组" in general["decision"]["summary"]

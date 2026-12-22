@@ -25,12 +25,17 @@ def _render_steps(plan: dict) -> None:
     mode = st.radio("注销方式", ["简易注销", "一般注销"], index=0 if plan["progress"].get("mode") != "一般注销" else 1, key="dereg_mode")
     if mode != plan["progress"].get("mode"):
         deregistration.save_progress(plan["progress"]["steps"], mode=mode)
-    st.info(
-        "简易注销：未开业/无债权债务/未发生业务等，通常需公告 20 日；"
-        "一般注销：需清算组备案、债权人公告 45 日、清算报告等。具体以当地要求为准。",
-        icon="ℹ️",
-    )
-    for index, step in enumerate(plan["steps"], start=1):
+        st.rerun()
+    steps = deregistration.steps_for(mode)
+    guide = deregistration.mode_guide(mode)
+    st.info(guide["summary"], icon="ℹ️")
+    with st.container(border=True):
+        st.markdown(f"**当前方式：{guide['label']}**")
+        st.markdown(f"- 公告：{guide['announcement']}")
+        st.markdown("- 主要材料：" + "、".join(guide.get("documents") or []))
+        for warning in guide.get("warnings") or []:
+            st.warning(warning, icon="⚠️")
+    for index, step in enumerate(steps, start=1):
         with st.container(border=True):
             checked = bool(plan["progress"]["steps"][index - 1])
             st.markdown(f"### {'✅' if checked else '⬜'} 第 {index} 步 · {step['title']}")

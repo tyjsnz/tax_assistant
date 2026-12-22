@@ -837,3 +837,28 @@ def test_ingest_matching_risk_prompt() -> None:
     text = "\n".join(str(item.value) for item in at.warning)
     assert "真伪" in text
     assert "部分收款" in text
+
+
+def test_deregistration_mode_content_changes() -> None:
+    at = _new_app()
+    _goto(at, "🧾 公司注销")
+    _assert_clean(at, "简易注销")
+    simple_text = "\n".join(str(item.value) for item in at.markdown) + "\n".join(str(item.value) for item in at.info)
+    assert "简易注销公告 20 日" in simple_text or "20 日" in simple_text
+    at.radio(key="dereg_mode").set_value("一般注销").run()
+    _assert_clean(at, "一般注销")
+    general_text = "\n".join(str(item.value) for item in at.markdown) + "\n".join(str(item.value) for item in at.info)
+    assert "45 日" in general_text
+    assert general_text != simple_text
+
+
+def test_settlement_negative_profit_does_not_crash() -> None:
+    from ledger import expense_ledger
+
+    year = _settlement_year()
+    expense_ledger.add_expense(f"{year}-02-01", "大额测试费用", 200000.0, category="其他")
+    at = _new_app()
+    _goto(at, "📊 汇算清缴")
+    _assert_clean(at, "亏损年度汇算")
+    field = at.number_input(key=f"settlement_profit_{year}")
+    assert float(field.value) < 0

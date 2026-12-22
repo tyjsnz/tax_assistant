@@ -131,6 +131,113 @@ STEPS: list[dict[str, Any]] = [
 ]
 
 
+MODE_GUIDES: dict[str, dict[str, Any]] = {
+    "简易注销": {
+        "label": "简易注销",
+        "summary": "适用于未开业、未发生债权债务或已清偿完结、未领用发票且无欠税等符合当地简易注销条件的企业；无需成立清算组、无需债权人公告 45 日，改为公示系统简易注销公告 20 日。",
+        "announcement": "国家企业信用信息公示系统简易注销公告 20 日（具体起算/异议处理以当地市场监管口径为准）",
+        "documents": ["全体投资人承诺书", "营业执照正副本", "清税证明/税务无异议（按当地要求）", "注销登记申请书"],
+        "warnings": [
+            "简易注销条件严格：有债权债务、未结税款、未缴销发票、被列入经营异常/严重违法失信名单等，通常不能走简易注销。",
+            "公告期内有异议或条件不符，会转为一般注销；已公示的 20 日不能保证一定注销成功。",
+            "各地对“未办理涉税事宜/未领用发票/无欠税”等口径不同，以主管税务机关和市场监管要求为准。",
+        ],
+    },
+    "一般注销": {
+        "label": "一般注销",
+        "summary": "适用于有债权债务、已开展经营、已领用发票或其他不符合简易注销条件的企业；需股东会决议、成立清算组、清算组备案、债权人公告 45 日、清算报告，再办理税务和市场监管注销。",
+        "announcement": "清算组备案 + 国家企业信用信息公示系统债权人公告 45 日（以当地市场监管口径为准）",
+        "documents": ["股东会注销决议", "清算组备案材料", "清算报告", "债权债务处理/公告材料", "清税证明", "注销登记申请书", "营业执照正副本"],
+        "warnings": [
+            "一般注销需要清算组依法清算、通知/公告债权人、制作清算报告；不能直接跳过清算。",
+            "企业所得税清算所得申报、资产处置、债权债务清理要按税法处理。",
+            "顺序/材料各地可能不同；以主管税务机关、市场监管和清算组意见为准。",
+        ],
+    },
+}
+
+#: 简易注销时对流程步骤的覆盖内容（一般注销使用 STEPS 原文）
+_SIMPLE_STEP_OVERRIDES: dict[str, dict[str, Any]] = {
+    "decision": {
+        "summary": "确认是否符合简易注销条件（未开业/无债权债务/未领用发票/无欠税等）；全体投资人签署承诺书，无需成立清算组。",
+        "bullets": [
+            "确认公司未开业、未发生债权债务或已将债权债务清偿完结；",
+            "确认未领用发票、无欠税（滞纳金）及罚款，且不属于经营异常/严重违法失信等限制情形；",
+            "全体投资人签署《全体投资人承诺书》；",
+            "不符合简易注销条件的，改选「一般注销」，按清算组程序办理。",
+        ],
+    },
+    "tax_clear": {
+        "summary": "简易注销通常由税务机关在注销流程中核查清税；仍需结清税款、滞纳金、罚款并处理当期申报。",
+        "bullets": [
+            "确认所有历史年度/季度申报与缴款无遗漏；",
+            "结清税款、滞纳金、罚款；",
+            "缴销发票/税控设备（如已领用）；",
+            "按税务机关要求取得清税证明/无异议；若税局要求清算申报，按要求处理。",
+        ],
+    },
+    "invoice_tax_control": {
+        "bullets": [
+            "如已领用发票/税控设备：先缴销空白发票、办理数电票额度注销；",
+            "员工个税扣缴到离职/注销月份，处理异议申诉；",
+            "社保、公积金停保/注销；",
+            "简易注销若存在未缴销发票、欠缴社保等，可能不符合简易条件或需先处理。",
+        ],
+    },
+    "cit_liquidation": {
+        "summary": "简易注销通常无需提交清算报告；是否需企业所得税清算申报/最终申报，按主管税务机关要求办理。",
+        "bullets": [
+            "向主管税务机关确认是否需要办理企业所得税清算申报或最终申报；",
+            "如需要：确认清算期间、盘点资产/负债/往来款、处理资产处置；",
+            "核对以前年度亏损、预缴税额；",
+            "保留税务机关要求的申报表和完税凭证。",
+        ],
+    },
+    "tax_deregister": {
+        "summary": "在电子税务局提交注销/清税申请；符合简易注销条件的，按当地“一网通”或简易注销流程取得清税证明/无异议。",
+        "bullets": [
+            "电子税务局 → 注销税务登记/清税申报；",
+            "上传全体投资人承诺书、注销决议等当地要求材料；",
+            "跟踪税务机关审核，取得清税证明/无异议；",
+            "如税务机关要求转为一般注销或补申报，按通知办理。",
+        ],
+    },
+    "market_deregister": {
+        "summary": "在国家企业信用信息公示系统发布简易注销公告 20 日；无异议后提交简易注销登记，无需清算组备案和 45 日债权人公告。",
+        "bullets": [
+            "公示系统 → 简易注销公告，公告期 20 日；",
+            "上传全体投资人承诺书；",
+            "公告期内无异议，提交简易注销登记申请；",
+            "缴回营业执照正副本，领取注销登记通知书。",
+        ],
+    },
+}
+
+
+def steps_for(mode: str = "简易注销") -> list[dict[str, Any]]:
+    """返回指定注销方式的步骤（简易/一般内容不同，避免两种方式显示一模一样）。"""
+    mode = "一般注销" if str(mode) == "一般注销" else "简易注销"
+    steps: list[dict[str, Any]] = []
+    for base in STEPS:
+        step = dict(base)
+        step["bullets"] = list(base.get("bullets") or [])
+        if mode == "简易注销" and base["key"] in _SIMPLE_STEP_OVERRIDES:
+            override = _SIMPLE_STEP_OVERRIDES[base["key"]]
+            step["summary"] = override.get("summary", step["summary"])
+            step["bullets"] = list(override.get("bullets") or step["bullets"])
+        steps.append(step)
+    return steps
+
+
+def current_mode() -> str:
+    return "一般注销" if load_progress().get("mode") == "一般注销" else "简易注销"
+
+
+def mode_guide(mode: str = "简易注销") -> dict[str, Any]:
+    mode = "一般注销" if str(mode) == "一般注销" else "简易注销"
+    return dict(MODE_GUIDES[mode])
+
+
 def load_progress() -> dict[str, Any]:
     try:
         path = STATE_FILE()
@@ -258,13 +365,17 @@ def health_checks() -> list[dict[str, Any]]:
     return items
 
 
-def build_plan() -> dict[str, Any]:
+def build_plan(mode: str | None = None) -> dict[str, Any]:
     progress = load_progress()
+    selected_mode = mode or progress.get("mode") or "简易注销"
+    selected_mode = "一般注销" if str(selected_mode) == "一般注销" else "简易注销"
     checks = health_checks()
     done = sum(1 for value in progress["steps"] if value)
     warnings = [item for item in checks if item["status"] != "ok"]
     return {
-        "steps": STEPS,
+        "steps": steps_for(selected_mode),
+        "mode": selected_mode,
+        "mode_guide": mode_guide(selected_mode),
         "progress": progress,
         "done": done,
         "total": TOTAL_STEPS,

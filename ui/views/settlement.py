@@ -241,10 +241,11 @@ def _render_inputs_form(year: str, annual: dict, record: dict) -> None:
             )
             accounting_profit = st.number_input(
                 "会计利润总额（元）",
-                min_value=0.0,
+                # 亏损年度会计利润可以是负数；不能限制为 >=0，否则负利润会触发 StreamlitValueBelowMinError。
+                min_value=-1_000_000_000.0,
                 step=1000.0,
                 format="%.2f",
-                value=profit_default,
+                value=float(profit_default),
                 key=f"settlement_profit_{year}",
                 disabled=not override_profit,
             )
