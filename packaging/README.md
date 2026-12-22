@@ -36,7 +36,7 @@ pyinstaller packaging\tax.spec --noconfirm --clean
 # 产物：dist\税小智\税小智.exe
 ```
 
-也可用 GitHub Actions 的 `desktop-build.yml`：默认只产出 macOS arm64 工件；Windows 需手动触发并勾选 `build_windows` 才会构建。
+也可用 GitHub Actions 的 `desktop-build.yml` 手动验证 macOS arm64 构建；默认不上传构建产物、不构建 Windows。
 
 ## 分发注意
 

@@ -4,11 +4,10 @@
 
 ## 产物
 
-默认只构建 **macOS arm64（M1 及以后）**：
-
-- macOS arm64：`税小智.app`（压缩为 `税小智-macos.zip`）
-
-Windows 等其他平台**默认不构建**；需要时手动触发 `Build desktop installers` 工作流并勾选 `build_windows`，或本地按 `packaging/README.md` 构建。
+- 本地**只构建 macOS arm64（M1 及以后）**：`税小智.app`（压缩为 `税小智-macos.zip`）；
+- Windows 等其他平台不构建；
+- 只有用户明确要求时才构建；构建产物不加入 git（`dist_desktop/` 已忽略）；
+- 构建产物不上传 GitHub Release / 服务器。
 
 ## 首次打开
 
@@ -27,13 +26,13 @@ Windows 等其他平台**默认不构建**；需要时手动触发 `Build deskto
 
 GitHub Actions 提供 `Build desktop installers` 工作流：
 
-- tag 推送 / 手动触发默认只产出 macOS arm64 工件；
-- 只有手动触发并勾选 `build_windows` 才构建 Windows；
-- 服务器只部署网站页面，不再上传 `.app`、`.exe`、源码包、tar.gz 等程序包。
+- `Build macOS installer` 工作流仅手动触发，供构建验证，不上传 Release/服务器；
+- 本地 mac 构建只在用户明确要求时执行；
+- 服务器每次代码修改后更新在线演示（Web 运行代码 + 网站页面），不上传 `.app`、`.exe`、源码包等可下载程序包。
 
 ## 已构建产物
 
 - macOS arm64：`dist_desktop/税小智.app` / `税小智-macos.zip`（约 101 MB）
-- Windows（按需）：手动触发 `Build desktop installers` 并勾选 `build_windows` 才产出 `税小智-windows.zip`
+- Windows：不构建（用户明确需要时再处理）
 
 > 未签名版本首次打开可能被系统拦截；这是代码签名/公证问题，不是应用本身故障。
