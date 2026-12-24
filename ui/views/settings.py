@@ -11,7 +11,7 @@ import streamlit as st
 import config
 import ledger
 from ui.components import downloads
-from ui.components import archive_api as AA, cache, company_api, formatting as F, ledger_api as LA, runtime, theme, ui
+from ui.components import archive_api as AA, cache, company_api, formatting as F, ingest_api as IA, ledger_api as LA, runtime, theme, ui
 
 FLASH_KEY = "_settings_flash"
 PRIVACY_KEY = "settings_privacy_mode"
@@ -958,29 +958,100 @@ def _render_archive_section() -> None:
         _render_archive_verify()
 
 
+def _sample_data_exists() -> bool:
+    """是否已有台账/票据池数据（用于阻止把示例直接混进真实数据）。"""
+    if not LA.is_empty():
+        return True
+    stats = LA.storage_stats()
+    return any(int(stats.get(name) or 0) > 0 for name in ("invoices", "bank_transactions", "matches"))
+
+
+def _load_sample_data(*, reset: bool = False) -> tuple[dict, dict | None, str | None]:
+    """加载完整示例：台账 + 票据/流水池；返回 (ledger_result, pool_result, pool_error)。"""
+    ledger_result = LA.seed_demo_data(reset=reset)
+    pool_result = None
+    pool_error = None
+    try:
+        pool_result = IA.seed_demo_pool(reset=reset)
+    except Exception as exc:  # noqa: BLE001
+        pool_error = str(exc)
+    cache.clear()
+    return ledger_result, pool_result, pool_error
+
+
 def _render_sample_actions() -> None:
-    """示例数据 / 清空台账 / CSV 快速副本。"""
+    """示例数据 / 清空台账 / CSV 快速副本。
+
+    示例数据入口只在此处；加载前校验是否已有数据，避免把示例混入真实台账。
+    """
+    has_data = _sample_data_exists()
+    st.info(
+        "**示例数据只在这里加载。** 加载会写入：收入/费用/研发/合同台账、发票池、银行流水池和匹配建议。"
+        "如果你已经录入或导入过真实数据，请先备份；不要把示例数据和真实数据混在一起。"
+        "台账管理、票据与流水等页面已移除示例按钮，需要示例请回到「⚙️ 设置 → 💾 数据管理 → 🧪 示例数据」。",
+        icon="ℹ️",
+    )
+    if has_data:
+        st.warning(
+            "当前已有台账或票据/流水数据。「加载示例数据」已禁用，避免示例混入真实数据；"
+            "如确实要换成示例，请先备份，再使用下方「重新生成示例数据」（会清空现有全部台账与票据/流水）。",
+            icon="⚠️",
+        )
     cols = st.columns(3)
     with cols[0]:
-        if st.button("🧪 加载示例数据", key="settings_seed", width="stretch"):
-            try:
-                LA.seed_demo_data(reset=False)
-            except Exception as exc:  # noqa: BLE001
-                ui.failure("加载示例数据失败。", exc)
+        if st.button(
+            "🧪 加载示例数据",
+            key="settings_seed",
+            width="stretch",
+            disabled=has_data,
+            help="仅在当前没有台账、发票池、流水池数据时可用；一次加载台账 + 示例票据/流水。",
+        ):
+            if _sample_data_exists():
+                st.warning("当前已有数据，已停止加载示例。请先备份或使用「重新生成示例数据」。")
             else:
-                cache.clear()
-                _flash("示例数据已加载。")
-                st.rerun()
+                try:
+                    ledger_result, pool_result, pool_error = _load_sample_data(reset=False)
+                except Exception as exc:  # noqa: BLE001
+                    ui.failure("加载示例数据失败。", exc)
+                else:
+                    cache.clear()
+                    detail = f"台账：收入 {ledger_result.get('income', 0)} 笔、费用 {ledger_result.get('expense', 0)} 笔、合同 {ledger_result.get('contracts', 0)} 份"
+                    if pool_result:
+                        detail += f"；票据/流水：发票 {pool_result.get('invoices', 0)} 张、流水 {pool_result.get('transactions', 0)} 笔、匹配 {pool_result.get('suggestions', 0)} 条"
+                    if pool_error:
+                        _flash(f"示例台账已加载；但示例票据/流水加载失败：{pool_error}", "warning")
+                    else:
+                        _flash(f"示例数据已加载（{detail}）。")
+                    st.rerun()
     with cols[1]:
-        if st.button("♻️ 重新生成示例数据", key="settings_seed_reset", width="stretch"):
-            try:
-                LA.seed_demo_data(reset=True)
-            except Exception as exc:  # noqa: BLE001
-                ui.failure("重新生成示例数据失败。", exc)
-            else:
-                cache.clear()
-                _flash("示例数据已重新生成（原有台账已清空）。")
-                st.rerun()
+        with st.expander("♻️ 重新生成示例数据（会清空现有数据）", expanded=False):
+            st.warning(
+                "会清空现有全部台账、发票池、银行流水与匹配建议，再重新生成示例；已有真实数据时请先备份。",
+                icon="⚠️",
+            )
+            confirm_reset = st.checkbox(
+                "我确认清空现有数据并重新生成示例",
+                key="settings_seed_reset_confirm",
+            )
+            if st.button(
+                "♻️ 确认重新生成示例数据",
+                key="settings_seed_reset",
+                width="stretch",
+                disabled=not confirm_reset,
+            ):
+                try:
+                    ledger_result, pool_result, pool_error = _load_sample_data(reset=True)
+                except Exception as exc:  # noqa: BLE001
+                    ui.failure("重新生成示例数据失败。", exc)
+                else:
+                    detail = f"收入 {ledger_result.get('income', 0)} 笔、费用 {ledger_result.get('expense', 0)} 笔、合同 {ledger_result.get('contracts', 0)} 份"
+                    if pool_result:
+                        detail += f"；发票 {pool_result.get('invoices', 0)} 张、流水 {pool_result.get('transactions', 0)} 笔"
+                    if pool_error:
+                        _flash(f"示例台账已重新生成；但示例票据/流水加载失败：{pool_error}", "warning")
+                    else:
+                        _flash(f"示例数据已重新生成（原数据已清空）：{detail}。")
+                    st.rerun()
     with cols[2]:
         with st.expander("📄 CSV 快速副本（演示用）", expanded=False):
             if st.button("复制全部台账 CSV", key="settings_csv_copy", width="stretch"):

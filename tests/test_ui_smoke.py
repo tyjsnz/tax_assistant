@@ -108,20 +108,31 @@ def test_ledger_page_has_four_tabs_and_editor() -> None:
     assert any("费用" in label for label in labels)
     assert any("研发" in label for label in labels)
     assert any("合同" in label for label in labels)
-    # 空数据时页面展示「加载示例数据」按钮
+    # 台账页不再出现加载示例按钮；示例数据入口统一在 设置 → 数据管理。
     seed_buttons = [button for button in at.button if "示例数据" in button.label]
-    assert seed_buttons, "空数据时必须提供「加载示例数据」按钮"
+    assert not seed_buttons, "台账页不应再提供示例数据按钮，示例统一在设置→数据管理加载"
 
 
-def test_load_demo_data_from_dashboard() -> None:
-    """点击「加载示例数据」后页面不崩溃，并出现台账数据。"""
+def _seed_demo_via_settings(at: AppTest | None = None) -> AppTest:
+    """通过「设置 → 数据管理」加载示例数据（唯一入口）。"""
+    at = at or _new_app()
+    _goto(at, "⚙️ 设置")
+    _assert_clean(at, "设置（加载示例前）")
+    at.button(key="settings_seed").click().run()
+    _assert_clean(at, "设置（加载示例后）")
+    return at
+
+
+def test_load_demo_data_from_settings() -> None:
+    """示例数据只在设置→数据管理加载，加载后台账与票据池均有数据。"""
     pytest.importorskip("ledger.seed")
-    at = _new_app()
-    seed_buttons = [button for button in at.button if "示例数据" in button.label]
-    assert seed_buttons, "首页空态应提供加载示例数据按钮"
-    seed_buttons[0].click().run()
-    _assert_clean(at, "加载示例数据后")
+    at = _seed_demo_via_settings()
+    import ledger
 
+    assert ledger.table("income").count() > 0, "设置中加载示例后应有收入台账"
+    assert ledger.table("invoices").count() >= 2, "设置中加载示例后应有示例发票"
+    assert ledger.table("bank_transactions").count() >= 3, "设置中加载示例后应有示例流水"
+    assert at.button(key="settings_seed").disabled, "已有数据后加载示例按钮应禁用，避免混用"
     _goto(at, "📒 台账管理")
     _assert_clean(at, "加载示例数据后进入台账管理")
     assert at.data_editor, "加载示例数据后台账页应展示可编辑表格"
@@ -172,7 +183,8 @@ def test_ingest_page_renders_empty() -> None:
     _assert_clean(at, "票据与流水（空数据）")
 
     labels = [button.label for button in at.button]
-    assert any("一键加载示例" in label for label in labels), "应提供「一键加载示例票据/流水」按钮"
+    assert not any("一键加载示例" in label for label in labels), "票据页不应再提供加载示例入口"
+    assert any("保存流水到流水池" in label for label in labels), "应提供手动录入单笔银行流水的按钮"
     assert any("自动匹配" in label for label in labels), "应提供「自动匹配」按钮"
     assert any("解析并入库" in label for label in labels), "应提供「解析并入库」按钮"
     assert any("导入流水" in label for label in labels), "应提供「导入流水」按钮"
@@ -189,12 +201,8 @@ def test_ingest_load_demo_pool() -> None:
     pytest.importorskip("ingest.demo")
     import ledger
 
-    at = _new_app()
+    at = _seed_demo_via_settings()
     _goto(at, "📥 票据与流水")
-    _assert_clean(at, "票据与流水（加载示例前）")
-    demo_buttons = [button for button in at.button if "一键加载示例" in button.label]
-    assert demo_buttons, "应提供「一键加载示例票据/流水」按钮"
-    demo_buttons[0].click().run()
     _assert_clean(at, "票据与流水（加载示例后）")
 
     assert ledger.table("invoices").count() >= 2, "示例发票应已入库"
@@ -215,11 +223,8 @@ def test_ingest_confirm_all_generates_ledger() -> None:
     pytest.importorskip("ingest.matcher")
     import ledger
 
-    at = _new_app()
+    at = _seed_demo_via_settings()
     _goto(at, "📥 票据与流水")
-    demo_buttons = [button for button in at.button if "一键加载示例" in button.label]
-    assert demo_buttons
-    demo_buttons[0].click().run()
     _assert_clean(at, "票据与流水（确认前）")
 
     before = ledger.table("income").count() + ledger.table("expense").count()
@@ -862,3 +867,78 @@ def test_settlement_negative_profit_does_not_crash() -> None:
     _assert_clean(at, "亏损年度汇算")
     field = at.number_input(key=f"settlement_profit_{year}")
     assert float(field.value) < 0
+
+
+def test_no_sample_data_buttons_outside_settings() -> None:
+    at = _new_app()
+    for page in ("🏠 首页驾驶舱", "📒 台账管理", "📥 票据与流水"):
+        _goto(at, page)
+        _assert_clean(at, page)
+        sample_buttons = [b.label for b in at.button if "示例" in b.label or "一键加载" in b.label]
+        assert not sample_buttons, f"{page} 不应再出现示例数据入口：{sample_buttons}"
+        texts = "\n".join(str(x.value) for x in at.caption)
+        assert "设置" in texts or "数据管理" in texts, f"{page} 应提示示例数据到设置→数据管理加载"
+
+
+def test_manual_bank_transaction_entry() -> None:
+    import ledger
+
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（手动流水前）")
+    at.date_input(key="ingest_manual_bank_date").set_value(config.today())
+    at.selectbox(key="ingest_manual_bank_direction").set_value("收入")
+    at.number_input(key="ingest_manual_bank_amount").set_value(1234.56)
+    at.text_input(key="ingest_manual_bank_counterparty").set_value("测试客户")
+    at.text_input(key="ingest_manual_bank_summary").set_value("手工录入测试收款")
+    at.text_input(key="ingest_manual_bank_no").set_value("MANUAL-0001")
+    save_buttons = [b for b in at.button if b.label == "保存流水到流水池"]
+    assert save_buttons, "应提供「保存流水到流水池」按钮"
+    save_buttons[0].click().run()
+    _assert_clean(at, "票据与流水（手动流水后）")
+    rows = ledger.table("bank_transactions").read()
+    saved = next(row for row in rows if row.get("transaction_no") == "MANUAL-0001")
+    assert saved["direction"] == "收入"
+    assert float(saved["amount"]) == pytest.approx(1234.56)
+    assert saved["counterparty"] == "测试客户"
+    assert saved["source_format"] == "手动"
+    assert saved["status"] == "待匹配"
+
+
+def test_business_analysis_untagged_guidance_and_inline_tagging() -> None:
+    import ledger
+
+    at = _seed_demo_via_settings()
+    _goto(at, "📊 经营分析")
+    _assert_clean(at, "经营分析（未打标签）")
+    body = "\n".join(str(x.value) for x in [*at.markdown, *at.warning, *at.caption])
+    assert "项目标签怎么补" in body
+    assert "方法一" in body
+    assert "第 2 列" in body or "双击" in body
+    at.text_input(key="analysis_untag_project").set_value("测试项目")
+    save_buttons = [b for b in at.button if b.label == "保存项目标签"]
+    assert save_buttons, "应提供直接保存项目标签按钮"
+    save_buttons[0].click().run()
+    _assert_clean(at, "经营分析（保存标签后）")
+    assert any(r.get("project") == "测试项目" for r in ledger.table("expense").read()) or any(
+        r.get("project") == "测试项目" for r in ledger.table("income").read()
+    )
+    # 去台账管理补标签应带出操作提示
+    at.button(key="analysis_goto_ledger").click().run()
+    _assert_clean(at, "台账管理（补标签引导）")
+    info_text = "\n".join(str(x.value) for x in at.info)
+    assert "第 2 列" in info_text and "项目标签" in info_text
+
+
+def test_settings_reset_sample_requires_confirmation() -> None:
+    pytest.importorskip("ledger.seed")
+    at = _seed_demo_via_settings()
+    _assert_clean(at, "设置（重置示例前）")
+    reset_button = at.button(key="settings_seed_reset")
+    assert reset_button.disabled, "重新生成示例数据前必须先勾选确认"
+    at.checkbox(key="settings_seed_reset_confirm").set_value(True).run()
+    at.button(key="settings_seed_reset").click().run()
+    _assert_clean(at, "设置（重置示例后）")
+    import ledger
+    assert ledger.table("income").count() > 0
+    assert ledger.table("invoices").count() >= 2

@@ -97,6 +97,11 @@ def bank_import_ready() -> bool:
     return _has("importer", "import_bank_files", "import_files") or _has("bank_parser", "parse_bank_file")
 
 
+def manual_transaction_ready() -> bool:
+    """银行流水单笔手动录入是否可用。"""
+    return _has("bank_parser", "normalize_transaction", "save_transactions")
+
+
 def manual_invoice_ready() -> bool:
     """手动录入发票是否可用。"""
     return _has("importer", "add_manual_invoice") or _has("invoice_parser", "normalize_invoice")
@@ -383,6 +388,49 @@ def import_bank_files(
     if hasattr(importer, "import_files"):
         return dict(importer.import_files(payload, auto_match=auto_match))
     raise ValueError("银行流水导入暂不可用：ingest.importer 未提供 import_bank_files。")
+
+
+def add_manual_transaction(payload: dict) -> dict:
+    """手动录入单笔银行流水（不用 CSV/XLSX），去重后进入流水池「待匹配」。"""
+    if not isinstance(payload, dict):
+        raise ValueError("手动录入流水数据必须是 dict")
+    parser = _require("bank_parser", "手动录入银行流水")
+    try:
+        normalized = dict(
+            parser.normalize_transaction(
+                {**payload, "date": payload.get("transaction_date")},
+                {},
+                account_no=str(payload.get("account_no") or "").strip(),
+            )
+        )
+    except ValueError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        raise ValueError(f"流水数据格式不正确：{exc}") from exc
+    if not normalized.get("transaction_date"):
+        raise ValueError("交易日期不能为空。")
+    if float(normalized.get("amount") or 0) <= 0:
+        raise ValueError("金额必须大于 0。")
+    normalized["source_file"] = "手动录入"
+    normalized["source_format"] = "手动"
+    normalized.setdefault("status", "待匹配")
+    saved = parser.save_transactions([normalized], source_file="手动录入")
+    records = saved.get("saved") or []
+    if not records:
+        raise ValueError(
+            f"流水已存在（日期 {normalized.get('transaction_date')}、方向 {normalized.get('direction')}、"
+            f"金额 {normalized.get('amount')}），未重复保存。"
+        )
+    try:
+        from ledger.audit import log_user_action
+        log_user_action(
+            "手动录入银行流水",
+            f"{normalized.get('transaction_date')} {normalized.get('direction')} {normalized.get('amount'):.2f} 元，"
+            f"对方 {normalized.get('counterparty') or '—'}",
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return dict(records[0])
 
 
 def transaction_rows(status: str | None = None) -> list[dict]:
@@ -691,6 +739,7 @@ __all__ = [
     "invoice_import_ready",
     "bank_import_ready",
     "manual_invoice_ready",
+    "manual_transaction_ready",
     "match_ready",
     "seed_demo_pool",
     "reset_pool",
@@ -699,6 +748,7 @@ __all__ = [
     "overview",
     "import_invoice_files",
     "add_manual_invoice",
+    "add_manual_transaction",
     "invoice_rows",
     "import_bank_files",
     "transaction_rows",

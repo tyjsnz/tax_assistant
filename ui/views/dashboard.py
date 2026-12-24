@@ -96,7 +96,7 @@ def _render_trend(data: dict) -> None:
         for row in rows
     )
     if not rows or not has_data:
-        charts.empty_chart_hint("暂无月度数据，先录入收入 / 费用台账或加载示例数据。")
+        charts.empty_chart_hint("暂无月度数据，先录入收入 / 费用台账；示例数据请在「设置 → 数据管理」加载。")
         return
     with st.container(border=True):
         charts.show(charts.income_trend(rows), alt=f"{year} 年月度收入、费用与利润趋势图")
@@ -710,9 +710,8 @@ def render() -> None:
     if ledger_api.is_empty():
         ui.empty_state(
             "还没有台账数据",
-            "可以手动录入，也可以一键加载 2026 年 Q1—Q4 示例数据（含收入、费用、研发、合同与申报记录）。",
+            "可以手动录入；如需示例数据，请到「⚙️ 设置 → 💾 数据管理 → 🧪 示例数据」加载（本页不再放示例入口，避免和真实数据混用）。",
             icon="🗂️",
-            seed_key="dash_seed_demo",
         )
 
     data = _load_dashboard()

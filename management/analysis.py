@@ -86,8 +86,10 @@ def build_analysis(range_key: str = "本季度", today: date | None = None) -> d
     ap_items = open_items.list_open_items(kind="应付")
     ar_total = round2(sum(float(i.get("amount") or 0) - float(i.get("settled_amount") or 0) for i in ar_items))
     ap_total = round2(sum(float(i.get("amount") or 0) - float(i.get("settled_amount") or 0) for i in ap_items))
-    untagged_income = sum(1 for row in income_rows if not str(row.get("project") or "").strip())
-    untagged_expense = sum(1 for row in expense_rows if not str(row.get("project") or "").strip())
+    untagged_income_rows = [row for row in income_rows if not str(row.get("project") or "").strip()]
+    untagged_expense_rows = [row for row in expense_rows if not str(row.get("project") or "").strip()]
+    untagged_income = len(untagged_income_rows)
+    untagged_expense = len(untagged_expense_rows)
 
     return {
         "range": range_key,
@@ -113,6 +115,18 @@ def build_analysis(range_key: str = "本季度", today: date | None = None) -> d
         "ar_total": ar_total,
         "ap_total": ap_total,
         "untagged": {"income": untagged_income, "expense": untagged_expense, "total": untagged_income + untagged_expense},
+        "untagged_rows": {
+            "income": [
+                {"id": str(r.get("id") or ""), "date": r.get("date") or "", "description": r.get("description") or "",
+                 "party": r.get("client") or "", "amount": float(r.get("exclusive_amount") or 0)}
+                for r in untagged_income_rows
+            ],
+            "expense": [
+                {"id": str(r.get("id") or ""), "date": r.get("date") or "", "description": r.get("description") or "",
+                 "party": r.get("vendor") or "", "amount": float(r.get("amount") or 0)}
+                for r in untagged_expense_rows
+            ],
+        },
         "notes": [
             "项目利润只扣除打了同一项目标签的费用；未打标签的公共费用不参与项目分摊。",
             "银行余额按已导入流水累计估算，不等于银行对账单余额。",

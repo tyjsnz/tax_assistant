@@ -27,3 +27,17 @@ def test_export_analysis(tmp_path):
     assert target.exists()
     from openpyxl import load_workbook
     assert "项目利润" in load_workbook(target).sheetnames
+
+
+def test_untagged_rows_include_ids_for_inline_tagging():
+    import pytest
+    from datetime import date
+    from ledger import expense_ledger, income_ledger
+
+    today = date.today().isoformat()
+    income = income_ledger.add_income(today, "客户C", 10100, project="", exclusive_amount=10000, vat_amount=100)
+    expense = expense_ledger.add_expense(today, "公共费用", 500, project="")
+    data = analysis.build_analysis("本季度")
+    assert data["untagged_rows"]["income"][0]["id"] == income["id"]
+    assert data["untagged_rows"]["expense"][0]["id"] == expense["id"]
+    assert data["untagged_rows"]["income"][0]["amount"] == pytest.approx(10000.0)

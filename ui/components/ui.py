@@ -111,7 +111,7 @@ def empty_state(
     icon: str = "🗂️",
     seed_key: str | None = None,
     seed_label: str = "加载示例数据",
-    show_seed: bool = True,
+    show_seed: bool = False,
 ) -> bool:
     """友好空态；带「加载示例数据」按钮时返回本次是否点击。
 

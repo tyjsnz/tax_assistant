@@ -1,9 +1,9 @@
 """📥 票据与流水：电子发票 / 银行流水导入 → 池管理 → 自动匹配 → 确认入账。
 
 页面职责（不实现解析 / 匹配算法，全部调用 ``ingest.*`` 后端）：
-1. 一键加载 ``examples/`` 示例票据与流水（``ingest.demo.seed_demo_pool``）；
-2. 上传发票（XML/OFD/PDF，多文件）与手动录入，结果入库到发票池；
-3. 上传银行流水（CSV/XLSX，支持高级列映射覆盖自动识别）；
+1. 上传发票（XML/OFD/PDF，多文件）与手动录入，结果入库到发票池；
+2. 银行流水：批量上传 CSV/XLSX，或手动录入单笔流水；
+3. 示例数据统一在「设置 → 数据管理」加载，本页不放示例入口；
 4. 自动匹配建议表（确定性评分），勾选后批量确认入账 / 忽略，并展示台账记录与凭证号；
 5. 发票池 / 流水池查看、状态筛选、修改状态与备注、删除；
 6. 指标卡 + 免责声明；后端模块缺失时优雅降级，绝不白屏。
@@ -123,24 +123,8 @@ def _render_metrics(overview: dict) -> None:
 
 
 # =============================================================================
-# 一键示例 / 清空
+# 票据池工具（示例数据统一在设置 → 数据管理加载）
 # =============================================================================
-def _load_demo(reset: bool) -> None:
-    try:
-        result = IA.seed_demo_pool(reset=reset)
-    except Exception as exc:  # noqa: BLE001
-        ui.failure("加载示例票据/流水失败。", exc)
-        return
-    cache.clear()
-    _flash(
-        "已加载示例："
-        f"发票 {int(result.get('invoices') or 0)} 张、"
-        f"流水 {int(result.get('transactions') or 0)} 笔、"
-        f"匹配建议 {int(result.get('suggestions') or 0)} 条"
-    )
-    st.rerun()
-
-
 def _reset_pool() -> None:
     try:
         IA.reset_pool()
@@ -153,32 +137,21 @@ def _reset_pool() -> None:
 
 
 def _render_demo_actions() -> None:
+    """仅保留清空票据池；不再提供加载示例入口。"""
     with st.container(border=True):
         st.markdown("**快速开始**")
-        cols = st.columns([2, 2, 2, 3])
+        cols = st.columns([3, 2, 5])
         with cols[0]:
-            if st.button(
-                "🧪 一键加载示例票据/流水",
-                key="ingest_load_demo",
-                type="primary",
-                width="stretch",
-                disabled=not IA.demo_ready(),
-                help="导入 examples/ 下 2 张示例发票 + 1 个银行流水 CSV，并自动生成匹配建议",
-            ):
-                _load_demo(bool(st.session_state.get("ingest_demo_reset")))
+            st.caption(
+                "流程：上传发票 / 手动录入 → 导入或手动录入银行流水 → 自动匹配 → 勾选确认入账 → 到「台账管理」核对。"
+            )
         with cols[1]:
-            st.checkbox("加载前清空现有票据池", key="ingest_demo_reset")
-            if st.button(
-                "🗑️ 清空票据池",
-                key="ingest_reset_pool",
-                width="stretch",
-            ):
+            if st.button("🗑️ 清空票据池", key="ingest_reset_pool", width="stretch"):
                 _reset_pool()
         with cols[2]:
-            st.caption("示例文件位于项目 `examples/` 目录，均为虚构数据。")
-        with cols[3]:
             st.caption(
-                "流程：加载示例 / 上传文件 → 自动匹配 → 勾选确认入账 → 到「台账管理」核对收入、费用与凭证。"
+                "想先看示例？请到「⚙️ 设置 → 💾 数据管理 → 🧪 示例数据」加载；"
+                "本页不提供示例数据按钮，避免和你的真实数据混在一起。"
             )
 
 
@@ -404,12 +377,86 @@ def _import_bank(uploaded, mapping: dict[str, str] | None, account_no: str) -> N
     st.rerun()
 
 
+def _manual_transaction_form() -> None:
+    """手动录入单笔银行流水，免去为一条记录重导 CSV/XLSX。"""
+    with st.form("ingest_manual_bank_form", clear_on_submit=True):
+        st.caption(
+            "只有当天一笔/几笔流水时，直接在这里录入即可，不用生成 CSV/XLSX。"
+            "保存后进入「银行流水池」，状态为「待匹配」，仍可在下方匹配或确认入账。"
+        )
+        cols = st.columns(3)
+        with cols[0]:
+            tx_date = st.date_input("交易日期", value=config.today(), key="ingest_manual_bank_date")
+            tx_direction = st.selectbox("收支方向", ["收入", "支出"], key="ingest_manual_bank_direction")
+            tx_amount = st.number_input(
+                "金额（元）", min_value=0.0, step=100.0, format="%.2f", key="ingest_manual_bank_amount"
+            )
+        with cols[1]:
+            counterparty = st.text_input(
+                "对方户名", key="ingest_manual_bank_counterparty", placeholder="如：云图科技 / 税务局"
+            )
+            summary = st.text_input(
+                "摘要", key="ingest_manual_bank_summary", placeholder="如：技术服务费 / 办公用品 / 税款"
+            )
+            tx_no = st.text_input(
+                "银行流水号（可选）", key="ingest_manual_bank_no",
+                placeholder="有则填，用于防重复；没有可留空",
+            )
+        with cols[2]:
+            account_no = st.text_input(
+                "银行账号（可选）", key="ingest_manual_bank_account", placeholder="如 6222 **** 1234"
+            )
+            balance = st.number_input(
+                "账户余额（可选）", min_value=0.0, step=100.0, format="%.2f", key="ingest_manual_bank_balance"
+            )
+            note = st.text_input("备注", key="ingest_manual_bank_note")
+        submitted = st.form_submit_button("保存流水到流水池", type="primary", width="stretch")
+    if not submitted:
+        return
+    if not IA.manual_transaction_ready():
+        st.warning("后端银行流水模块尚未就绪，暂时无法保存手动录入的流水。")
+        return
+    if tx_amount <= 0:
+        st.error("金额必须大于 0。")
+        return
+    payload = {
+        "transaction_date": tx_date.isoformat(),
+        "direction": tx_direction,
+        "amount": float(tx_amount),
+        "counterparty": counterparty.strip(),
+        "summary": summary.strip(),
+        "transaction_no": tx_no.strip(),
+        "account_no": account_no.strip(),
+        "balance": float(balance),
+        "note": note.strip(),
+    }
+    try:
+        record = IA.add_manual_transaction(payload)
+    except Exception as exc:  # noqa: BLE001
+        ui.failure("保存流水失败，请检查填写内容。", exc)
+        return
+    cache.clear()
+    _flash(
+        f"已手动录入银行流水：{record.get('transaction_date')} · {record.get('direction')} "
+        f"¥{float(record.get('amount') or 0):,.2f}，状态「待匹配」。"
+    )
+    st.rerun()
+
+
 def _render_bank_upload() -> None:
     ui.section(
-        "🏦 上传银行流水",
-        "支持 CSV / XLSX；自动识别表头与列（日期 / 金额 / 收入 / 支出 / 对方 / 摘要）。"
-        "识别不准时可在「高级列映射」中手动指定。",
+        "🏦 银行流水：导入或手动录入",
+        "少量流水（例如当天只有一笔进账/出账）可在下方手动录入；批量流水再上传 CSV / XLSX。"
+        "银行流水是银行账户的收付记录，不等同于收入/费用台账。",
     )
+    with st.expander("❓ 银行流水和收入/费用台账有什么区别？", expanded=False):
+        st.markdown(
+            "- **银行流水**：银行账户里实际发生的收付款，是「钱有没有到账」的记录；\n"
+            "- **收入/费用台账**：按业务确认的收入和成本费用，是「税怎么算」的记录；\n"
+            "- 一张发票 + 一笔流水匹配确认后，系统会生成收入/费用台账和凭证；\n"
+            "- 没有发票或暂未匹配的流水，可以在「银行流水池」勾选确认/直接入账（按页面提示）；\n"
+            "- 因此：少量流水可直接手动录入，不用每次重新导入 CSV/XLSX；批量导入仍用上传。"
+        )
     uploaded = st.file_uploader(
         "上传银行流水文件（CSV / XLSX）",
         type=["csv", "xlsx", "xls"],
@@ -483,6 +530,9 @@ def _render_bank_upload() -> None:
     result = st.session_state.get(STATE_BANK_RESULT)
     if result:
         _render_import_result(result, kind="bank")
+
+    with st.expander("➕ 手动录入单笔银行流水（不用 CSV/XLSX）", expanded=False):
+        _manual_transaction_form()
 
 
 # =============================================================================
@@ -660,7 +710,7 @@ def _render_matching() -> None:
 
     if not suggestions:
         st.info(
-            "暂无待确认的匹配建议。请先导入票据与流水（或点击上方「一键加载示例」），再点击「🔎 自动匹配」。",
+            "暂无待确认的匹配建议。请先上传发票/银行流水（或手动录入），再点击「🔎 自动匹配」。",
             icon="🔗",
         )
         _render_confirm_results()
@@ -915,7 +965,7 @@ def _render_pool(kind: str) -> None:
     if not rows:
         st.info(
             f"{label}暂无{'符合筛选条件的' if status != '全部' else ''}记录。"
-            "可上传文件或点击上方「一键加载示例票据/流水」。",
+            "可直接上传文件，或使用上方「手动录入发票 / 手动录入单笔银行流水」。",
             icon="🗂️",
         )
         return

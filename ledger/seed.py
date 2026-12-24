@@ -173,8 +173,19 @@ _CONTRACT_SPECS: list[dict[str, Any]] = [
 # =============================================================================
 # 数据构造
 # =============================================================================
+_PROJECT_BY_CLIENT: dict[str, str] = {
+    "云图科技": "云图科技-税务数据平台",
+    "滇南数据": "滇南数据-数据治理",
+    "昆明智联": "昆明智联-系统运维",
+    "云南远卓": "云南远卓-接口开发",
+}
+
+
 def _income_payloads() -> list[dict[str, Any]]:
-    return [models.normalize_income(spec) for spec in _INCOME_SPECS]
+    return [
+        models.normalize_income({**spec, "project": spec.get("project") or _PROJECT_BY_CLIENT.get(spec.get("client") or "", "")})
+        for spec in _INCOME_SPECS
+    ]
 
 
 def _expense_payloads() -> list[dict[str, Any]]:
@@ -207,7 +218,11 @@ def _expense_payloads() -> list[dict[str, Any]]:
                 "note": "研发相关" if rotating["is_rd_related"] else "",
             }
         )
+        project = ("税务数据智能归集平台V2" if month <= 6 else "电子税务局数据对接组件")
         for spec in specs:
+            # 示例：研发相关费用归属到研发项目；房租/社保/办公等公共费用故意留空，作为未分摊公共费用。
+            if spec.get("is_rd_related"):
+                spec["project"] = project
             payloads.append(models.normalize_expense(spec))
     return payloads
 

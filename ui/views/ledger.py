@@ -17,7 +17,7 @@ import config
 from engine import calc_stamp_tax, current_quarter, period_label
 from ledger.models import derive_exclusive
 from ui.components import downloads
-from ui.components import cache, charts, formatting as F, ledger_api as LA, ui
+from ui.components import cache, charts, formatting as F, ledger_api as LA, nav, ui
 
 # =============================================================================
 # 字段与列配置
@@ -26,10 +26,10 @@ Field = dict[str, Any]
 
 INCOME_FIELDS: list[Field] = [
     {"field": "date", "label": "日期", "type": "date"},
+    {"field": "project", "label": "项目标签", "type": "text"},
     {"field": "client", "label": "客户名称", "type": "text"},
     {"field": "description", "label": "业务描述", "type": "text"},
     {"field": "category", "label": "业务类别", "type": "select", "options": LA.INCOME_CATEGORIES},
-    {"field": "project", "label": "项目标签", "type": "text"},
     {"field": "invoice_type", "label": "发票类型", "type": "select", "options": LA.INVOICE_TYPES},
     {"field": "invoice_no", "label": "发票号码", "type": "text"},
     {"field": "inclusive_amount", "label": "含税金额", "type": "money"},
@@ -41,9 +41,9 @@ INCOME_FIELDS: list[Field] = [
 
 EXPENSE_FIELDS: list[Field] = [
     {"field": "date", "label": "日期", "type": "date"},
+    {"field": "project", "label": "项目标签", "type": "text"},
     {"field": "description", "label": "费用描述", "type": "text"},
     {"field": "category", "label": "费用类别", "type": "select", "options": LA.EXPENSE_CATEGORIES},
-    {"field": "project", "label": "项目标签", "type": "text"},
     {"field": "amount", "label": "金额（含税）", "type": "money"},
     {"field": "is_rd_related", "label": "研发相关", "type": "bool"},
     {"field": "vendor", "label": "供应商", "type": "text"},
@@ -399,9 +399,8 @@ def _render_income() -> None:
     if not rows:
         ui.empty_state(
             "还没有收入记录",
-            "可在下方「新增收入」录入第一笔，或加载示例数据快速体验。",
+            "可在下方「新增收入」录入第一笔。如需示例数据，请到「⚙️ 设置 → 💾 数据管理 → 🧪 示例数据」加载；本页不再提供示例入口，避免和真实数据混在一起。",
             icon="💰",
-            seed_key="income_seed_demo",
         )
 
     _income_form()
@@ -413,6 +412,7 @@ def _render_income() -> None:
         st.caption(f"不含税金额：**{F.fmt_money(exclusive)}** · 增值税额（1%）：**{F.fmt_money(vat)}**")
 
     if rows:
+        st.caption("🏷️ 项目标签在第 2 列：直接双击输入（如「云图科技-税务数据平台」）；同一项目的收入/费用填相同名称。")
         st.markdown("**收入明细**（可直接编辑单元格、增删行，修改后点击保存）")
         display_rows = list(reversed(rows))
         edited = st.data_editor(
@@ -520,14 +520,14 @@ def _render_expense() -> None:
     if not rows:
         ui.empty_state(
             "还没有费用记录",
-            "先在下方录入一笔工资或办公费用，或加载示例数据。",
+            "先在下方录入一笔工资或办公费用。如需示例数据，请到「⚙️ 设置 → 💾 数据管理 → 🧪 示例数据」加载。",
             icon="🧾",
-            seed_key="expense_seed_demo",
         )
 
     _expense_form()
 
     if rows:
+        st.caption("🏷️ 项目标签在第 2 列：直接双击输入；房租/社保/办公等公共费用可留空。")
         st.markdown("**费用明细**（可直接编辑、增删行）")
         display_rows = list(reversed(rows))
         edited = st.data_editor(
@@ -657,7 +657,6 @@ def _render_rd() -> None:
             "还没有研发归集记录",
             "费用台账中标记「研发相关」的费用会自动归集；也可在此手工登记研发辅助账。",
             icon="🔬",
-            seed_key="rd_seed_demo",
         )
 
     _rd_form()
@@ -825,7 +824,6 @@ def _render_contracts() -> None:
             "还没有合同记录",
             "登记已签订的买卖合同、技术合同等，系统会自动试算印花税。",
             icon="📄",
-            seed_key="contract_seed_demo",
         )
 
     _contract_form()
@@ -895,6 +893,21 @@ def theme_disclaimer() -> None:
     theme.disclaimer()
 
 
+def _render_project_tag_guide(expanded: bool = False) -> None:
+    with st.expander("🏷️ 项目标签怎么填？（经营分析用）", expanded=expanded):
+        st.markdown(
+            "**项目标签是什么**：用于「📊 经营分析」按项目/客户看利润的分类名称，不是会计科目，也不是税种。\n"
+            "**怎么填**：\n"
+            "1. 在「💰 收入台账」或「🧾 费用台账」的明细表中，找到第 2 列的 **「项目标签」**；\n"
+            "2. **双击**空白单元格，输入项目名称，例如 `云图科技-税务数据平台`；\n"
+            "3. 同一项目的收入和直接费用要填**完全一样**的名称；\n"
+            "4. 房租、社保、办公等公共费用可以留空，不参与项目分摊；\n"
+            "5. 点表格下方的「💾 保存收入表格修改」/「💾 保存费用表格修改」，再回「📊 经营分析」查看。"
+        )
+        if st.button("🏠 返回经营分析查看项目利润", key="ledger_goto_analysis", width="content"):
+            nav.goto(nav.PAGE_BUSINESS_ANALYSIS)
+
+
 def render() -> None:
     """渲染台账管理页（四个 tab）。"""
     from ui.components import explainers
@@ -907,6 +920,14 @@ def render() -> None:
     )
     explainers.basics()
     _show_flash()
+    if st.session_state.pop("ledger_project_guide", False):
+        st.info(
+            "你正在从「经营分析」来补项目标签。请到「💰 收入台账」或「🧾 费用台账」明细表，"
+            "双击第 2 列「项目标签」的空白单元格填项目名，再点表格下方的保存按钮。",
+            icon="🏷️",
+        )
+        st.button("🏠 返回经营分析", key="ledger_back_analysis_top", width="content", on_click=lambda: nav.goto(nav.PAGE_BUSINESS_ANALYSIS))
+    _render_project_tag_guide()
     tabs = st.tabs(["💰 收入台账", "🧾 费用台账", "🔬 研发辅助账", "📄 合同台账"])
     with tabs[0]:
         _render_income()

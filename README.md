@@ -11,7 +11,7 @@
 ![CI](https://img.shields.io/badge/CI-pytest%20offline-brightgreen)
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![Version](https://img.shields.io/badge/version-1.68.1-informational)
+![Version](https://img.shields.io/badge/version-1.68.2-informational)
 
 🌐 **官网**：[tax.flacn.net](https://tax.flacn.net)（含在线演示与下载）  
 ⌨ **GitHub**：[tyjsnz/tax_assistant](https://github.com/tyjsnz/tax_assistant)  
@@ -170,7 +170,8 @@ pip install -r requirements.txt
 
 浏览器访问终端输出的地址（默认 <http://localhost:8501>）。
 
-> 首次进入可点击侧边栏「⚙️ 设置 → 加载示例数据」，立即体验完整流程；
+> 首次进入可在「⚙️ 设置 → 💾 数据管理 → 🧪 示例数据」加载示例（一次性写入台账 + 示例票据/流水），立即体验完整流程；
+> 示例数据入口**只保留在设置页**；台账管理、票据与流水等页面不再放示例按钮，避免已有真实数据时误点混用。
 > 多家公司可在侧边栏「当前公司」切换，或在「设置 → 企业信息」新建公司账套。
 > 所有示例数据均为虚构，可在设置页一键清空。
 
@@ -246,7 +247,7 @@ API 地址默认 `https://api.deepseek.com`（兼容 OpenAI 协议），如有�
 | 🔍 **申报核对** | 上传申报表截图（或手动粘贴栏次文本）→ 本地 OCR 识别 → 字段映射 → 与台账/引擎结果逐栏比对 → PASS/WARNING/ERROR 差异报告 |
 | 📚 **政策知识库** | 按关键词/分类检索政策，查看文号、生效日期、来源、留存资料与注意事项；一键检查政策时效 |
 | 🤖 **AI 助手** | 用自然语言提问（"这个季度开了 8 万普票，增值税怎么算？""今天收到云图科技 20600 元技术服务费，开了普票"），助手调用工具完成记账/算税/查政策/生成申报表 |
-| ⚙️ **设置** | DeepSeek Key 配置与连接测试、模型切换、**多公司管理（新建/切换/编辑/删除）与地区参数**、隐私模式（客户名脱敏）、**数据备份/恢复（zip+哈希校验）**、**归档包列表与校验**、示例数据、审计日志、免责声明 |
+| ⚙️ **设置** | DeepSeek Key 配置与连接测试、模型切换、**多公司管理（新建/切换/编辑/删除）与地区参数**、隐私模式（客户名脱敏）、**数据备份/恢复（zip+哈希校验）**、**归档包列表与校验**、示例数据（统一入口，含台账+票据/流水）、审计日志、免责声明 |
 
 ---
 
@@ -671,4 +672,4 @@ data/
 
 ---
 
-*版本 1.68.1 · 最后更新：2026 年 11 月 · 维护者：snz <274043505@qq.com>*
+*版本 1.68.2 · 最后更新：2026 年 11 月 · 维护者：snz <274043505@qq.com>*

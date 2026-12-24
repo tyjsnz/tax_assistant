@@ -99,5 +99,5 @@ def show(fig: go.Figure, *, alt: str = "图表") -> None:
     st.plotly_chart(fig, width="stretch", theme="streamlit", alt=alt)
 
 
-def empty_chart_hint(message: str = "暂无数据，先录入台账或加载示例数据") -> None:
+def empty_chart_hint(message: str = "暂无数据，请先录入台账；示例数据在「设置 → 数据管理」加载") -> None:
     st.caption(f"📊 {message}")

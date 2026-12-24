@@ -8,11 +8,92 @@ import pandas as pd
 import streamlit as st
 
 from management import analysis
-from ui.components import downloads, nav, theme, ui
+from ui.components import cache, downloads, ledger_api as LA, nav, theme, ui
 
 
 def _money_table(rows: list[dict], columns: dict[str, str]) -> pd.DataFrame:
     return pd.DataFrame([{label: row.get(key) for key, label in columns.items()} for row in rows])
+
+
+FLASH_KEY = "_analysis_flash"
+
+
+def _flash(message: str) -> None:
+    st.session_state.setdefault(FLASH_KEY, []).append(message)
+
+
+def _show_flash() -> None:
+    for message in st.session_state.pop(FLASH_KEY, []) or []:
+        st.success(message, icon="✅")
+
+
+def _untagged_options(data: dict) -> tuple[list[str], dict[str, tuple[str, dict]]]:
+    options: list[str] = []
+    mapping: dict[str, tuple[str, dict]] = {}
+    for kind, key, label in (("income", "income", "收入"), ("expense", "expense", "费用")):
+        for index, row in enumerate((data.get("untagged_rows") or {}).get(key) or [], start=1):
+            desc = str(row.get("description") or "（无描述）")[:28]
+            option = f"{label} · {row.get('date') or '—'} · {row.get('party') or '—'} · {desc} · ¥{float(row.get('amount') or 0):,.2f}（{index}）"
+            options.append(option)
+            mapping[option] = (kind, row)
+    return options, mapping
+
+
+def _render_untagged_helper(data: dict) -> None:
+    """未打标签时的操作指引 + 可直接在这里补标签。"""
+    st.warning(
+        f"本期有 {data['untagged']['income']} 笔收入、{data['untagged']['expense']} 笔费用未打项目标签。"
+        "未打标签的收入会归入「未分类」；未打标签的费用会作为「公共费用」，不参与项目分摊（房租、社保、办公等公共费用留空是正常的）。",
+        icon="🏷️",
+    )
+    with st.container(border=True):
+        st.markdown("### 🏷️ 项目标签怎么补？")
+        st.markdown(
+            "**项目标签是什么？** 它不是会计科目，也不是税种；只是你希望「按项目看赚不赚钱」时，"
+            "给收入/费用贴的一个名称。例如：`云图科技-税务数据平台`、`滇南数据-数据治理`。\n"
+            "**规则：** 同一个项目的收入、直接费用要填**完全相同的项目名**；公共费用（房租、社保、办公等）可以留空，不参与项目分摊。"
+        )
+        options, mapping = _untagged_options(data)
+        st.markdown("#### 方法一：直接在这里补（推荐，不用找表格）")
+        if options:
+            with st.form("analysis_untag_form"):
+                selected = st.selectbox("选择要补标签的一笔记录", options, key="analysis_untag_record")
+                project = st.text_input(
+                    "项目名称",
+                    key="analysis_untag_project",
+                    placeholder="如：云图科技-税务数据平台；同一项目的收入/费用请填相同名称",
+                )
+                submitted = st.form_submit_button("保存项目标签", type="primary", width="content")
+            if submitted:
+                if not project.strip():
+                    st.error("请填写项目名称，例如：云图科技-税务数据平台。")
+                else:
+                    kind, row = mapping[selected]
+                    try:
+                        if kind == "income":
+                            LA.update_income(str(row["id"]), {"project": project.strip()})
+                        else:
+                            LA.update_expense(str(row["id"]), {"project": project.strip()})
+                    except Exception as exc:  # noqa: BLE001
+                        st.error(f"保存项目标签失败：{exc}")
+                    else:
+                        cache.clear()
+                        _flash(f"已保存项目标签「{project.strip()}」，经营分析会自动刷新。")
+                        st.rerun()
+        else:
+            st.caption("本期没有需要补标签的记录。")
+        st.markdown("#### 方法二：到台账管理表格里补")
+        st.markdown(
+            "1. 点下方按钮进入「📒 台账管理」；\n"
+            "2. 切到「💰 收入台账」或「🧾 费用台账」；\n"
+            "3. 在明细表里找到 **「项目标签」** 列（收入表第 5 列、费用表第 4 列，可能需要向右横向滚动）；\n"
+            "4. **双击**空白单元格，输入项目名称（和收入/费用保持一致）；\n"
+            "5. 点表格下方的「💾 保存收入表格修改」/「💾 保存费用表格修改」；\n"
+            "6. 回到「📊 经营分析」查看项目利润。"
+        )
+        if st.button("去台账管理补标签（会显示操作提示）", key="analysis_goto_ledger", width="content"):
+            st.session_state["ledger_project_guide"] = True
+            nav.goto(nav.PAGE_LEDGER)
 
 
 def render() -> None:
@@ -24,16 +105,20 @@ def render() -> None:
     st.caption(
         "给收入/费用打上「项目标签」后，这里才能按项目算利润；未打标签的公共费用不参与项目分摊。"
     )
+    _show_flash()
     range_key = st.selectbox("分析期间", list(analysis.RANGES), index=1, key="analysis_range")
     data = analysis.build_analysis(range_key)
     if data["untagged"]["total"]:
-        st.warning(
-            f"本期有 {data['untagged']['income']} 笔收入、{data['untagged']['expense']} 笔费用未打项目标签；"
-            "项目利润会偏低或归入「未分类」。可到台账管理给记录补标签。",
-            icon="🏷️",
-        )
-        if st.button("去台账管理补标签", key="analysis_goto_ledger", width="content"):
-            nav.goto(nav.PAGE_LEDGER)
+        _render_untagged_helper(data)
+    else:
+        with st.expander("❓ 项目标签怎么用？（新手必看）", expanded=False):
+            st.markdown(
+                "项目标签只是按项目看利润用的「分类名称」，不是会计科目。\n"
+                "- 给同一项目的收入、直接费用填**完全相同**的项目名（如 `云图科技-税务数据平台`）；\n"
+                "- 房租、社保、办公等公共费用可留空，作为「未分摊公共费用」；\n"
+                "- 补标签可直接在本页下方「项目利润」或到「📒 台账管理」明细表的「项目标签」列双击填写；\n"
+                "- 如果以后想补，台账管理表格下方也有保存按钮；填完回本页即可看到项目利润。"
+            )
     ui.metric_row(
         [
             {"label": "不含税收入", "value": f"¥{data['revenue']:,.2f}"},
