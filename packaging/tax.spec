@@ -7,12 +7,16 @@
 """
 
 from pathlib import Path
+import re
 import sys
 
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent if "SPECPATH" in globals() else Path.cwd()
 ROOT = ROOT.parent if ROOT.name == "packaging" else ROOT
+# 从 config.py 读取版本号，避免 Finder 里永远显示旧的 1.35.0
+_match = re.search(r'APP_VERSION\s*=\s*"([^"]+)"', (ROOT / "config.py").read_text(encoding="utf-8"))
+APP_VERSION = _match.group(1) if _match else "0.0.0"
 
 datas = [
     (str(ROOT / "knowledge"), "knowledge"),
@@ -132,7 +136,8 @@ if sys.platform == "darwin":
         info_plist={
             "CFBundleName": "税小智",
             "CFBundleDisplayName": "税小智",
-            "CFBundleShortVersionString": "1.35.0",
+            "CFBundleShortVersionString": APP_VERSION,
+            "CFBundleVersion": APP_VERSION,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "11.0",
         },
