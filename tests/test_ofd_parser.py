@@ -92,3 +92,18 @@ def test_tax_ofd_with_tax_amount_and_negative_red_invoice():
     red = invoice_parser.parse_ofd_invoice(_tax_ofd_bytes(invoice_no="26532000001907308741", amount="-751.69", tax="-7.52"))["invoice"]
     assert red["total_inclusive"] == -759.21
     assert red["tax_amount"] == -7.52
+
+
+def test_duplicate_import_backfills_missing_item_name():
+    from ledger.store import table
+
+    old = invoice_parser.parse_ofd_invoice(_tax_ofd_bytes())["invoice"]
+    old["item_name"] = ""
+    saved = invoice_parser.save_invoices([old])
+    assert len(saved["saved"]) == 1
+    assert table("invoices").read()[0]["item_name"] == ""
+    new = invoice_parser.parse_ofd_invoice(_tax_ofd_bytes())["invoice"]
+    result = invoice_parser.save_invoices([new])
+    assert result["saved"] == []
+    assert any("补充" in item["reason"] for item in result["skipped"])
+    assert table("invoices").read()[0]["item_name"] == "*现代服务**现代服务*外包服务费"

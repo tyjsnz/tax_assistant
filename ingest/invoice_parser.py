@@ -329,7 +329,10 @@ def save_invoices(invoices: list[dict[str, Any]], source_file: str = "") -> dict
     if not isinstance(invoices, list):
         raise ValueError("invoices 必须是 list")
     invoice_table = table(TABLE_NAME)
-    existing_keys = {_invoice_dedup_key(row) for row in invoice_table.read()}
+    existing_by_key: dict[str, dict[str, Any]] = {}
+    for row in invoice_table.read():
+        existing_by_key.setdefault(_invoice_dedup_key(row), row)
+    existing_keys = set(existing_by_key)
     saved: list[dict[str, Any]] = []
     skipped: list[dict[str, Any]] = []
     for invoice in invoices:
@@ -346,10 +349,23 @@ def save_invoices(invoices: list[dict[str, Any]], source_file: str = "") -> dict
             payload["status"] = "待匹配"
         key = _invoice_dedup_key(payload)
         if key in existing_keys:
-            skipped.append({"invoice": payload, "reason": "重复"})
+            # 重复发票不重复入池；但老版本缺 item_name/购销方时，用本次解析结果补齐。
+            existing = existing_by_key.get(key)
+            reason = "重复"
+            if existing:
+                patch: dict[str, Any] = {}
+                for field in ("item_name", "buyer", "seller"):
+                    if not clean_text(existing.get(field)) and clean_text(payload.get(field)):
+                        patch[field] = payload[field]
+                if patch:
+                    existing_by_key[key] = invoice_table.update(str(existing.get("id")), patch)
+                    reason = "重复（已补充项目/对方信息）"
+            skipped.append({"invoice": payload, "reason": reason})
             continue
+        added = invoice_table.append(payload)
         existing_keys.add(key)
-        saved.append(invoice_table.append(payload))
+        existing_by_key[key] = added
+        saved.append(added)
     return {"saved": saved, "skipped": skipped}
 
 
