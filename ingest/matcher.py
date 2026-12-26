@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, Iterable
 
 from engine.money import round2
 from ledger import expense_ledger, income_ledger, journal, open_items
@@ -50,7 +50,7 @@ def score_pair(
     invoice: dict[str, Any],
     transaction: dict[str, Any],
     *,
-    date_window_days: int = 15,
+    date_window_days: int = 30,
 ) -> dict[str, Any]:
     """给一对「发票-流水」打分，返回 ``eligible/score/amount_diff/date_diff/name_similarity/reasons``。"""
     result: dict[str, Any] = {
@@ -113,7 +113,7 @@ def score_pair(
         reasons.append(f"日期相差 {date_diff} 天")
     else:
         date_score = 10
-        reasons.append(f"日期相差 {date_diff} 天（接近窗口上限）")
+        reasons.append(f"日期相差 {date_diff} 天（在 {int(date_window_days)} 天窗口内）")
 
     counterparty = str(invoice.get("buyer") or "") if invoice_direction == "销项" else str(invoice.get("seller") or "")
     similarity = name_similarity(counterparty, transaction.get("counterparty"))
@@ -134,7 +134,7 @@ def _match_note(score_result: dict[str, Any]) -> str:
     return "；".join(score_result.get("reasons") or [])[:180]
 
 
-def suggest_matches(*, date_window_days: int = 15, min_score: float = 60.0) -> dict[str, Any]:
+def suggest_matches(*, date_window_days: int = 30, min_score: float = 60.0) -> dict[str, Any]:
     """计算并保存确定性匹配建议（贪心一对一），返回 ``created/count/candidates/summary``。"""
     invoice_table = table(INVOICE_TABLE)
     transaction_table = table(TRANSACTION_TABLE)
@@ -465,6 +465,190 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
     return {"ok": True, "invoice": updated, "ledger": {"kind": kind, "record": record}, "journal": posted, "settlement": settlement}
 
 
+def _invoice_has_ledger(invoice: dict[str, Any]) -> bool:
+    """发票是否已在收入/费用台账中生成记录（以发票号码对应）。"""
+    invoice_no = _first_text(invoice.get("invoice_no"))
+    if not invoice_no:
+        return False
+    if any(str(row.get("invoice_no") or "") == invoice_no for row in table("income").read()):
+        return True
+    if any(str(row.get("receipt_no") or "") == invoice_no for row in table("expense").read()):
+        return True
+    return False
+
+
+def _transaction_has_ledger(transaction: dict[str, Any]) -> bool:
+    """银行流水是否通过已确认匹配真正生成了台账（必须有已确认匹配 + 发票台账）。"""
+    transaction_id = str(transaction.get("id") or "")
+    if not transaction_id:
+        return False
+    for match in table(MATCH_TABLE).read():
+        if str(match.get("transaction_id") or "") != transaction_id:
+            continue
+        if str(match.get("status") or "") != "已确认":
+            continue
+        invoice = table(INVOICE_TABLE).get(str(match.get("invoice_id") or ""))
+        if invoice and _invoice_has_ledger(invoice):
+            return True
+    return False
+
+
+def find_unbacked_booked() -> list[dict[str, Any]]:
+    """找出「池里标记已入账，但台账没有记录」的假入账记录（可修复）。"""
+    issues: list[dict[str, Any]] = []
+    for invoice in table(INVOICE_TABLE).read():
+        if str(invoice.get("status") or "") != "已入账":
+            continue
+        if _invoice_has_ledger(invoice):
+            continue
+        issues.append({
+            "kind": "invoice",
+            "id": str(invoice.get("id") or ""),
+            "label": f"发票 {_first_text(invoice.get('invoice_no')) or invoice.get('id')} · "
+                     f"¥{round2(invoice.get('total_inclusive')):.2f} · {_first_text(invoice.get('invoice_date'))}",
+            "reason": "状态为已入账，但收入/费用台账没有对应发票号码；不会自动生成台账",
+        })
+    for tx in table(TRANSACTION_TABLE).read():
+        if str(tx.get("status") or "") != "已入账":
+            continue
+        if _transaction_has_ledger(tx):
+            continue
+        issues.append({
+            "kind": "transaction",
+            "id": str(tx.get("id") or ""),
+            "label": f"流水 {_first_text(tx.get('transaction_date'))} · {_first_text(tx.get('direction'))} · "
+                     f"¥{round2(tx.get('amount')):.2f} · {_first_text(tx.get('counterparty'))}",
+            "reason": "状态为已入账，但没有已确认匹配及对应台账；不会自动生成台账",
+        })
+    return issues
+
+
+def reset_unbacked_booked(ids: Iterable[str] | None = None) -> dict[str, Any]:
+    """把“假已入账”记录重置为待匹配，并恢复关联匹配为建议，便于重新匹配入账。"""
+    wanted = {str(item) for item in ids} if ids is not None else None
+    issues = [item for item in find_unbacked_booked() if wanted is None or item["id"] in wanted]
+    reset = 0
+    for item in issues:
+        table_name = INVOICE_TABLE if item["kind"] == "invoice" else TRANSACTION_TABLE
+        current = table(table_name).get(item["id"])
+        if current is None:
+            continue
+        old_note = str(current.get("note") or "")
+        note = (old_note + "；原状态已入账但台账无记录，已重置为待匹配").strip("；")
+        table(table_name).update(item["id"], {"status": "待匹配", "note": note})
+        reset += 1
+    if issues:
+        ids_set = {item["id"] for item in issues}
+        for match in table(MATCH_TABLE).read():
+            if str(match.get("status") or "") != "已确认":
+                continue
+            if str(match.get("invoice_id") or "") in ids_set or str(match.get("transaction_id") or "") in ids_set:
+                table(MATCH_TABLE).update(str(match.get("id")), {"status": "建议"})
+        log_user_action("修复假入账", f"重置 {reset} 条已入账但无台账记录为待匹配")
+    return {"reset": reset, "items": issues}
+
+
+def explain_unmatched(
+    *,
+    date_window_days: int = 30,
+    min_score: float = 60.0,
+    limit: int = 10,
+) -> list[dict[str, Any]]:
+    """解释待匹配发票/流水为什么没匹配上（取最接近候选的评分理由）。"""
+    invoices = [row for row in table(INVOICE_TABLE).read() if str(row.get("status") or "") == "待匹配"]
+    transactions = [row for row in table(TRANSACTION_TABLE).read() if str(row.get("status") or "") == "待匹配"]
+    rows: list[dict[str, Any]] = []
+
+    def _score_best(inv: dict[str, Any], txs: list[dict[str, Any]]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+        best = None
+        best_tx = None
+        for tx in txs:
+            result = score_pair(inv, tx, date_window_days=date_window_days)
+            expected = {"销项": "收入", "进项": "支出"}.get(str(inv.get("direction") or ""))
+            same_direction = str(tx.get("direction") or "") == expected
+            amount_gap = abs(round2(inv.get("total_inclusive")) - round2(tx.get("amount")))
+            key = (0 if same_direction else 1, amount_gap, -float(result.get("name_similarity") or 0))
+            if best is None or key < best[0]:
+                best = (key, result)
+                best_tx = tx
+        return (best[1] if best else None), best_tx
+
+    for inv in invoices[:limit]:
+        total = round2(inv.get("total_inclusive"))
+        direction = _first_text(inv.get("direction"))
+        counterparty = _first_text(inv.get("buyer") if direction == "销项" else inv.get("seller"))
+        row: dict[str, Any] = {
+            "类型": "发票",
+            "记录": f"发票 {_first_text(inv.get('invoice_no')) or inv.get('id')} · {_first_text(inv.get('invoice_date'))}",
+            "对方": counterparty,
+            "金额": total,
+            "日期": _first_text(inv.get("invoice_date")),
+            "诊断": "",
+        }
+        if not transactions:
+            row["诊断"] = "没有待匹配的银行流水；请先导入或手动录入银行流水。"
+        else:
+            result, tx = _score_best(inv, transactions)
+            if result is None or tx is None:
+                row["诊断"] = "无法评分，请检查发票/流水方向与金额。"
+            elif result.get("eligible") and float(result.get("score") or 0) >= float(min_score):
+                row["诊断"] = (
+                    f"最接近候选为「{_first_text(tx.get('counterparty')) or '—'}」¥{round2(tx.get('amount')):.2f} "
+                    f"（{_first_text(tx.get('transaction_date'))}），{result.get('score')} 分，已达到最低分；"
+                    "可能是已被其他记录占用或已有忽略组合。"
+                )
+            elif result.get("eligible"):
+                row["诊断"] = (
+                    f"最高分 {result.get('score')} 分 < 最低分 {float(min_score):.0f} 分；"
+                    + "；".join(result.get("reasons") or [])
+                )
+            else:
+                row["诊断"] = "；".join(result.get("reasons") or []) or "不满足匹配条件"
+        rows.append(row)
+
+    for tx in transactions[:limit]:
+        amount = round2(tx.get("amount"))
+        row = {
+            "类型": "银行流水",
+            "记录": f"流水 {_first_text(tx.get('transaction_date'))} · {_first_text(tx.get('direction'))} · {_first_text(tx.get('counterparty'))}",
+            "对方": _first_text(tx.get("counterparty")),
+            "金额": amount,
+            "日期": _first_text(tx.get("transaction_date")),
+            "诊断": "",
+        }
+        if not invoices:
+            row["诊断"] = "没有待匹配的发票；可先上传/手动录入发票，或按无发票流水处理（如有直接入账入口）。"
+        else:
+            best = None
+            best_inv = None
+            for inv in invoices:
+                result = score_pair(inv, tx, date_window_days=date_window_days)
+                gap = abs(round2(inv.get("total_inclusive")) - amount)
+                expected = {"销项": "收入", "进项": "支出"}.get(str(inv.get("direction") or ""))
+                key = (0 if expected == str(tx.get("direction") or "") else 1, gap, -float(result.get("name_similarity") or 0))
+                if best is None or key < best[0]:
+                    best = (key, result)
+                    best_inv = inv
+            result = best[1] if best else None
+            if result is None or best_inv is None:
+                row["诊断"] = "无法评分，请检查发票/流水方向与金额。"
+            elif result.get("eligible") and float(result.get("score") or 0) >= float(min_score):
+                row["诊断"] = (
+                    f"最接近发票「{_first_text(best_inv.get('invoice_no')) or '—'}」¥{round2(best_inv.get('total_inclusive')):.2f}"
+                    f"（{_first_text(best_inv.get('invoice_date'))}），{result.get('score')} 分，已达到最低分；"
+                    "可能是已被其他记录占用或已有忽略组合。"
+                )
+            elif result.get("eligible"):
+                row["诊断"] = (
+                    f"最高分 {result.get('score')} 分 < 最低分 {float(min_score):.0f} 分；"
+                    + "；".join(result.get("reasons") or [])
+                )
+            else:
+                row["诊断"] = "；".join(result.get("reasons") or []) or "不满足匹配条件"
+        rows.append(row)
+    return rows
+
+
 def ignore_match(match_id: str) -> dict[str, Any]:
     """忽略一条匹配建议（不修改发票/流水状态），写审计日志。"""
     match_table = table(MATCH_TABLE)
@@ -540,6 +724,9 @@ __all__ = [
     "suggest_matches",
     "list_matches",
     "confirm_match",
+    "find_unbacked_booked",
+    "reset_unbacked_booked",
+    "explain_unmatched",
     "ignore_match",
     "match_summary",
 ]

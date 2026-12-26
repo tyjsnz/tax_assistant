@@ -659,6 +659,70 @@ def _render_confirm_results() -> None:
         )
 
 
+def _render_unbacked_banner() -> None:
+    """发现「假入账」：池状态已入账，但台账没有记录。"""
+    issues = _safe(IA.find_unbacked_booked, []) or []
+    if not issues:
+        return
+    st.warning(
+        f"发现 {len(issues)} 条记录标记为「已入账」，但台账里没有对应的收入/费用记录——"
+        "它们并没有真正入账，只是在池里显示为已入账。",
+        icon="🚨",
+    )
+    with st.expander("查看并修复这些异常记录", expanded=True):
+        st.dataframe(
+            pd.DataFrame([
+                {"类型": "发票" if item.get("kind") == "invoice" else "银行流水",
+                 "记录": item.get("label"), "原因": item.get("reason")}
+                for item in issues
+            ]),
+            hide_index=True, width="stretch",
+        )
+        st.markdown(
+            "**怎么修复：** 点下面按钮重置为「待匹配」→ 回到「🔗 自动匹配」→ 勾选建议 →「✅ 确认勾选并入账」。\n"
+            "**请记住：** 在票据池/流水池里把状态改成「已入账」只会改一个标签，不会写台账、不会生成凭证；"
+            "入账必须走「确认入账」或发票归集的「直接生成凭证」。"
+        )
+        if st.button("↩️ 一键重置这些异常记录为待匹配", key="ingest_reset_unbacked", type="primary", width="content"):
+            try:
+                result = IA.reset_unbacked_booked()
+            except Exception as exc:  # noqa: BLE001
+                ui.failure("重置异常记录失败。", exc)
+            else:
+                cache.clear()
+                _flash(f"已重置 {int(result.get('reset') or 0)} 条异常记录为「待匹配」，请重新自动匹配并入账。")
+                st.rerun()
+
+
+def _render_match_diagnostics(date_window: float, min_score: float) -> None:
+    """待匹配记录诊断：为什么没匹配上。"""
+    pending_invoices = _safe(IA.invoice_rows, [], "待匹配") or []
+    pending_tx = _safe(IA.transaction_rows, [], "待匹配") or []
+    if not pending_invoices and not pending_tx:
+        return
+    with st.expander(
+        f"🔎 为什么没匹配上？（待匹配：发票 {len(pending_invoices)} 张 / 流水 {len(pending_tx)} 笔）",
+        expanded=not bool(_safe(IA.list_matches, [], status="建议") or []),
+    ):
+        diagnostics = _safe(
+            IA.explain_unmatched, [],
+            date_window_days=int(date_window), min_score=float(min_score), limit=10,
+        ) or []
+        if diagnostics:
+            st.dataframe(
+                pd.DataFrame(diagnostics),
+                hide_index=True, width="stretch",
+                column_config={"金额": st.column_config.NumberColumn("金额", format="¥%.2f")},
+            )
+        else:
+            st.caption("暂无待匹配记录，或后端诊断不可用。")
+        st.caption(
+            "常见原因：① 发票日期与到账日期相差超过窗口（默认 30 天，可在上方调大，最大 90 天）；"
+            "② 方向不一致（销项↔收入、进项↔支出）；③ 对方名称差异大；④ 金额差超过 5%；⑤ 已有忽略/已确认记录占用。"
+            "匹配需要「同方向 + 金额差≤5% + 日期在窗口内 + 总分≥最低分」。"
+        )
+
+
 def _render_matching() -> None:
     ui.section(
         "🔗 自动匹配",
@@ -692,6 +756,7 @@ def _render_matching() -> None:
             _run_suggest_matches(date_window, min_score)
     with control[3]:
         st.caption("已存在建议/已确认/已忽略的发票-流水组合不会被重复生成。")
+    st.caption("日期窗口默认 30 天：发票日期与到账/付款日期可能相隔数周（如 18 天），跨月或账期长时请调大窗口；最大 90 天。")
 
     try:
         suggestions = IA.list_matches(status="建议")
@@ -707,6 +772,7 @@ def _render_matching() -> None:
         ],
         columns=3,
     )
+    _render_match_diagnostics(date_window, min_score)
 
     if not suggestions:
         st.info(
@@ -847,7 +913,10 @@ def _pool_column_config(columns: Sequence[tuple[str, str, str]]) -> dict[str, An
     config_map: dict[str, Any] = {
         "选中": st.column_config.CheckboxColumn("选中", help="勾选后点击「删除选中」", width="small"),
         "编号": st.column_config.TextColumn("编号", width="small"),
-        "状态": st.column_config.SelectboxColumn("状态", options=list(IA.INGEST_STATUSES), width="small"),
+        "状态": st.column_config.TextColumn(
+            "状态", width="small",
+            help="状态由系统自动维护：待匹配 → 已匹配 → 确认入账 → 已入账；不能手动改成已入账。",
+        ),
         "备注": st.column_config.TextColumn("备注"),
     }
     for _, label, kind in columns:
@@ -868,9 +937,6 @@ def _save_pool_edits(kind: str, rows: Sequence[dict], edited: pd.DataFrame) -> N
             continue
         original = originals[row_id]
         patch: dict[str, Any] = {}
-        status = str(record.get("状态") or "").strip()
-        if status and status != str(original.get("status") or "") and status in IA.INGEST_STATUSES:
-            patch["status"] = status
         note = "" if pd.isna(record.get("备注")) else str(record.get("备注")).strip()
         if note != str(original.get("note") or ""):
             patch["note"] = note
@@ -939,6 +1005,23 @@ def _ignore_selected(kind: str, edited: pd.DataFrame) -> None:
         st.info("没有忽略任何记录。")
 
 
+def _reset_selected(kind: str, edited: pd.DataFrame) -> None:
+    selected = _selected_ids(edited)
+    if not selected:
+        st.warning("请先在表格中勾选要重置的记录。")
+        return
+    result = _safe(IA.reset_pool_rows, {"updated": 0, "errors": []}, kind, selected) or {}
+    for message in result.get("errors") or []:
+        st.warning(message)
+    updated = int(result.get("updated") or 0)
+    if updated:
+        cache.clear()
+        _flash(f"已重置 {updated} 条{POOL_LABELS.get(kind, '')}记录为「待匹配」，可重新自动匹配或确认入账。")
+        st.rerun()
+    elif not result.get("errors"):
+        st.info("没有可重置的记录。")
+
+
 def _render_pool(kind: str) -> None:
     """渲染一个池（invoices / transactions）。"""
     label = POOL_LABELS.get(kind, kind)
@@ -975,7 +1058,7 @@ def _render_pool(kind: str) -> None:
     edited = st.data_editor(
         frame,
         column_config=_pool_column_config(columns),
-        disabled=[column for column in frame.columns if column not in {"选中", "状态", "备注"}],
+        disabled=[column for column in frame.columns if column not in {"选中", "备注"}],
         hide_index=True,
         num_rows="fixed",
         key=f"ingest_{kind}_editor",
@@ -990,9 +1073,9 @@ def _render_pool(kind: str) -> None:
             f"选中的 {len(posted_selected)} 条记录已入账，不能直接删除；"
             "请使用下方「仅忽略」或先到台账/凭证处理。"
         )
-    action_cols = st.columns([2, 2, 2, 4])
+    action_cols = st.columns([2, 2, 2, 2, 4])
     with action_cols[0]:
-        if st.button("💾 保存状态/备注", key=f"ingest_{kind}_save", type="primary", width="stretch"):
+        if st.button("💾 保存备注", key=f"ingest_{kind}_save", type="primary", width="stretch"):
             _save_pool_edits(kind, rows, edited)
     with action_cols[1]:
         confirm_delete = st.checkbox("确认删除", key=f"ingest_{kind}_delete_confirm", help="删除前必须勾选")
@@ -1005,12 +1088,16 @@ def _render_pool(kind: str) -> None:
         if st.button("🚫 仅忽略选中", key=f"ingest_{kind}_ignore", width="stretch"):
             _ignore_selected(kind, edited)
     with action_cols[3]:
-        st.caption("可直接修改「状态」与「备注」；删除不可恢复，已入账记录禁止删除。")
+        if st.button("↩️ 重置选中为待匹配", key=f"ingest_{kind}_reset", width="stretch"):
+            _reset_selected(kind, edited)
+    with action_cols[4]:
+        st.caption("状态由系统自动维护，不能手改成「已入账」；这里只可修改备注。入账请用匹配建议的「确认入账」或发票归集的「直接生成凭证」。")
     with st.expander("⚠️ 已入账记录不能直接删除，怎么处理？", expanded=False):
         st.markdown(
-            "1. 先到「📒 台账管理」找到对应收入/费用记录；\n"
-            "2. 到凭证管理核对/更正对应凭证；\n"
-            "3. 确认账务已处理后，再回这里删除未入账的池记录或点「仅忽略」；\n"
+            "**先记住：只在池里把状态改成「已入账」不会生成台账，也不会生成凭证。**\n"
+            "1. 真正入账：点「🔎 自动匹配」→ 勾选建议 →「✅ 确认勾选并入账」；或到「📬 发票归集 → 待生成凭证任务」直接生成凭证；\n"
+            "2. 如果池里显示已入账但台账没有记录：页面顶部会出现修复提示，点「一键重置为待匹配」后重新匹配/入账；\n"
+            "3. 如果已真正入账：先到「📒 台账管理」和凭证管理核对/更正后再处理；\n"
             "4. 不要直接删除已入账的发票/流水，否则来源和账对不上。"
         )
         if st.button("去台账管理", key=f"ingest_{kind}_goto_ledger", width="content"):
@@ -1048,6 +1135,7 @@ def render() -> None:
 
     overview = _overview()
     _render_metrics(overview)
+    _render_unbacked_banner()
     _render_demo_actions()
     _render_invoice_upload()
     _render_bank_upload()

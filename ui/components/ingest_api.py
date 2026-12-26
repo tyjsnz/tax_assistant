@@ -61,7 +61,7 @@ _FALLBACK_BANK_ALIASES: dict[str, list[str]] = {
 }
 
 #: 自动匹配默认参数
-DEFAULT_DATE_WINDOW = 15
+DEFAULT_DATE_WINDOW = 30
 DEFAULT_MIN_SCORE = 60.0
 
 
@@ -617,6 +617,65 @@ def _enrich_matches(matches: Sequence[dict], status: str | None = None) -> list[
     return sorted(rows, key=lambda row: float(row.get("score") or 0), reverse=True)
 
 
+def find_unbacked_booked() -> list[dict]:
+    """列出“池状态已入账、台账却无记录”的异常记录。"""
+    matcher = _load("matcher")
+    if matcher is None or not hasattr(matcher, "find_unbacked_booked"):
+        return []
+    return list(matcher.find_unbacked_booked())
+
+
+def reset_unbacked_booked(ids: Iterable[str] | None = None) -> dict:
+    """把异常“已入账”记录重置为待匹配，便于重新匹配入账。"""
+    matcher = _require("matcher", "修复票据池状态")
+    if not hasattr(matcher, "reset_unbacked_booked"):
+        raise ValueError("状态修复暂不可用：ingest.matcher.reset_unbacked_booked 未实现。")
+    return dict(matcher.reset_unbacked_booked(ids))
+
+
+def explain_unmatched(
+    *,
+    date_window_days: int = DEFAULT_DATE_WINDOW,
+    min_score: float = DEFAULT_MIN_SCORE,
+    limit: int = 10,
+) -> list[dict]:
+    """解释待匹配记录为什么没有匹配上。"""
+    matcher = _load("matcher")
+    if matcher is None or not hasattr(matcher, "explain_unmatched"):
+        return []
+    return list(matcher.explain_unmatched(date_window_days=int(date_window_days), min_score=float(min_score), limit=int(limit)))
+
+
+def reset_pool_rows(kind: str, row_ids: Iterable[str]) -> dict:
+    """把选中的待匹配/已忽略记录重置为待匹配（已真正入账的拒绝重置）。"""
+    table_name = POOL_TABLES.get(kind)
+    if table_name is None:
+        raise ValueError(f"未知池类型：{kind}")
+    pool = ledger.table(table_name)
+    match_table = ledger.table("matches")
+    unbacked_ids = {str(item.get("id")) for item in find_unbacked_booked()}
+    updated = 0
+    errors: list[str] = []
+    for row_id in row_ids:
+        row = pool.get(str(row_id))
+        if row is None:
+            errors.append(f"编号 {row_id} 不存在")
+            continue
+        status = str(row.get("status") or "")
+        if status == "已入账" and str(row_id) not in unbacked_ids:
+            errors.append(f"编号 {row_id} 已真正入账且有台账记录，不能重置；请先到台账/凭证处理。")
+            continue
+        pool.update(str(row_id), {"status": "待匹配"})
+        for match in match_table.read():
+            related = str(match.get("invoice_id") or "") == str(row_id) or str(match.get("transaction_id") or "") == str(row_id)
+            if not related:
+                continue
+            if str(match.get("status") or "") in {"已忽略", "已确认"}:
+                match_table.update(str(match.get("id")), {"status": "建议"})
+        updated += 1
+    return {"updated": updated, "errors": errors}
+
+
 def confirm_match(match_id: str, *, post_journal: bool = True) -> dict:
     """确认单条匹配并入账。"""
     matcher = _require("matcher", "匹配确认入账")
@@ -644,6 +703,14 @@ def update_pool_row(kind: str, row_id: str, patch: dict) -> dict:
     allowed = {key: value for key, value in patch.items() if key in {"status", "note"}}
     if not allowed:
         return dict(ledger.table(table_name).get(row_id) or {})
+    if "status" in allowed:
+        new_status = str(allowed.get("status") or "").strip()
+        if new_status not in {"待匹配", "已忽略"}:
+            raise ValueError(
+                "不能手动把票据/流水状态改为「已匹配」或「已入账」；"
+                "入账必须通过匹配后的「确认入账」或「发票直接入账」，否则不会生成台账和凭证。"
+                "如需忽略，请用「仅忽略选中」。"
+            )
     return dict(ledger.table(table_name).update(row_id, allowed))
 
 
@@ -758,6 +825,10 @@ __all__ = [
     "suggest_matches",
     "list_matches",
     "confirm_match",
+    "find_unbacked_booked",
+    "reset_unbacked_booked",
+    "explain_unmatched",
+    "reset_pool_rows",
     "ignore_match",
     "update_pool_row",
     "delete_pool_rows",

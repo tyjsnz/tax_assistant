@@ -942,3 +942,37 @@ def test_settings_reset_sample_requires_confirmation() -> None:
     import ledger
     assert ledger.table("income").count() > 0
     assert ledger.table("invoices").count() >= 2
+
+
+def test_unbacked_booked_banner_and_repair_flow() -> None:
+    """旧版手动改「已入账」但无台账：页面应识别并允许重置，再匹配入账。"""
+    from ledger import store
+
+    inv = store.table("invoices").append({
+        "invoice_no": "UI-45000-A", "invoice_date": "2026-12-07", "direction": "销项",
+        "invoice_type": "普票", "seller": "昆明霖尚科技有限公司", "buyer": "湖南省烟草公司郴州市公司",
+        "total_inclusive": 45000.0, "status": "已入账",
+    })
+    tx = store.table("bank_transactions").append({
+        "transaction_date": "2026-12-25", "direction": "收入", "amount": 45000.0,
+        "counterparty": "湖南省烟草公司郴州市公司", "summary": "技术服务费",
+        "transaction_no": "UI-MANUAL-45000", "status": "已入账",
+    })
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（假入账提示）")
+    warnings = "\n".join(str(x.value) for x in at.warning)
+    assert "并没有真正入账" in warnings or "台账" in warnings
+    assert at.button(key="ingest_reset_unbacked") is not None
+    at.button(key="ingest_reset_unbacked").click().run()
+    _assert_clean(at, "票据与流水（重置假入账后）")
+    assert store.table("invoices").get(inv["id"])["status"] == "待匹配"
+    assert store.table("bank_transactions").get(tx["id"])["status"] == "待匹配"
+    # 默认 30 天窗口，18 天账期应生成建议；确认后收入台账应出现 45000。
+    at.button(key="ingest_run_match").click().run()
+    _assert_clean(at, "票据与流水（重新匹配后）")
+    assert any("确认全部建议" in b.label for b in at.button)
+    at.button(key="ingest_confirm_all").click().run()
+    _assert_clean(at, "票据与流水（确认入账后）")
+    assert store.table("income").count() == 1
+    assert float(store.table("income").read()[0]["inclusive_amount"]) == 45000.0
