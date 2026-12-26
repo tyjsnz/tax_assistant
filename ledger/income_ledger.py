@@ -142,13 +142,14 @@ def add_income(
     note: str = "",
     exclusive_amount: float | None = None,
     vat_amount: float | None = None,
+    allow_negative: bool = False,
 ) -> dict[str, Any]:
     """新增一笔收入台账记录，返回写库后的完整记录（含自动编号与创建时间）。
 
     参数
     ----
     date : 收款日期，支持 ``2026-01-05``、``2026/1/5`` 等写法，缺省为今天
-    inclusive_amount : 含税金额（元），不能为负数
+    inclusive_amount : 含税金额（元）；红字发票允许负数（须 allow_negative=True）
     invoice_type : 发票类型，取 ``普票`` / ``专票`` / ``未开票``
     exclusive_amount / vat_amount : 可选，不填时按 1% 征收率自动推导
     """
@@ -166,7 +167,8 @@ def add_income(
             "vat_amount": vat_amount,
             "is_rd_related": is_rd_related,
             "note": note,
-        }
+        },
+        allow_negative=allow_negative,
     )
     locks.ensure_open(record["date"], action="新增收入")
     added = table(TABLE_NAME).append(record)
@@ -213,7 +215,11 @@ def update_income(income_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         merged.pop("vat_amount", None)
     if "client" in patch:
         merged["client"] = _client_text(merged.get("client"))
-    record = models.normalize_income(merged)
+    record = models.normalize_income(
+        merged,
+        allow_negative=float(current.get("inclusive_amount") or 0) < 0
+        or float(merged.get("inclusive_amount") or 0) < 0,
+    )
     locks.ensure_open(record["date"], action="修改收入")
     updated = table(TABLE_NAME).update(income_id, record)
     log_user_action(

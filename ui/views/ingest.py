@@ -1168,7 +1168,10 @@ def _render_direct_posting() -> None:
             task_frame, hide_index=True, alt="未入账发票（可直接入账）清单",
             column_config={"价税合计": st.column_config.NumberColumn("价税合计", format="¥%.2f")},
         )
-        st.caption("对方单位：销项发票显示购买方（开给谁）；进项发票显示销售方（谁开的）。发票项目来自票面项目名称，入账后也会写入台账摘要。")
+        st.caption(
+            "对方单位：销项发票显示购买方（开给谁）；进项发票显示销售方（谁开的）。发票项目来自票面项目名称，入账后也会写入台账摘要。"
+            "金额为负数的红字发票会按红字冲销生成反向凭证，台账记录负数；红字未收款不生成应收/应付。"
+        )
         labels = {
             f"{task.get('invoice_no')} · {task.get('invoice_date') or '—'} · {task.get('direction') or '—'} · "
             f"对方：{task.get('counterparty') or '—'} · {task.get('item_name') or '（无项目名称）'} · "
@@ -1204,13 +1207,17 @@ def _render_direct_posting() -> None:
                     ui.failure("直接入账失败，请检查发票信息。", exc, show_traceback=False)
                 else:
                     cache.clear()
-                    _flash(
+                    warnings = list(post_result.get("warnings") or [])
+                    message = (
                         f"已直接入账：{post_result['ledger']['kind']}台账 "
                         f"{post_result['ledger']['record'].get('id')}，"
                         f"发票 {selected_task.get('invoice_no')}，"
                         f"{'已收/已付' if settlement == 'paid' else '未收/未付'}，凭证已生成；"
                         "未收款/未付款可在下方「应收/应付」登记收款/付款。"
                     )
+                    if warnings:
+                        message += " " + "；".join(warnings)
+                    _flash(message, "warning" if warnings else "success")
                     st.rerun()
         with action_cols[1]:
             if st.button("🚫 暂时忽略这张发票", key="ingest_direct_ignore", width="stretch"):

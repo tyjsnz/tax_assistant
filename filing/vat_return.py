@@ -102,6 +102,29 @@ def _compute(period: Any, income_totals: dict[str, Any] | None = None) -> dict[s
     """计算增值税申报所需的全部数据（供构建与校验复用）。"""
     quarter = normalize_quarter(period)
     data, manual = _normalize_income_totals(quarter, income_totals)
+    # 红字发票冲减后可能出现负数销售额；企税/增值税申报不能直接填负数，这里按0测算并明确警告，
+    # 不把“负数销售额”当作0正常申报。
+    raw_total = round2(data.get("total_inclusive"))
+    raw_special = round2(data.get("special_inclusive"))
+    if raw_total < 0 or raw_special < 0:
+        data.setdefault("warnings", []).append(
+            f"本期台账销售额为负数（含税 {raw_total:.2f} 元，专票 {raw_special:.2f} 元，来自红字发票冲减），"
+            "增值税申报表不能直接填负数；本表按 0 测算并保留原负数金额供核对，请到电子税务局按红字发票/留抵处理。"
+        )
+        data["raw_total_inclusive"] = raw_total
+        data["raw_special_inclusive"] = raw_special
+        data["total_inclusive"] = max(raw_total, 0.0)
+        data["special_inclusive"] = min(max(raw_special, 0.0), data["total_inclusive"])
+        data["total_exclusive"] = round2(data["total_inclusive"] / 1.01)
+        data["special_exclusive"] = round2(data["special_inclusive"] / 1.01)
+        data["ordinary_inclusive"] = round2(data["total_inclusive"] - data["special_inclusive"])
+        data["ordinary_exclusive"] = round2(data["total_exclusive"] - data["special_exclusive"])
+        # 保留原始负数拆分供核对；申报表按0测算时，类型拆分也用0，避免出现“合计0但普票-759”的勾稽错误。
+        data["raw_by_invoice_type"] = data.get("by_invoice_type") or {}
+        data["by_invoice_type"] = {
+            key: {**bucket, "inclusive": 0.0, "exclusive": 0.0}
+            for key, bucket in (data.get("by_invoice_type") or {}).items()
+        }
     calc = calc_vat(data["total_inclusive"], data["special_inclusive"], period=quarter)
     return {
         "period": quarter,

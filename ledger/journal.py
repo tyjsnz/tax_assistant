@@ -113,25 +113,54 @@ def _month_prefix(date_text: str) -> str:
 def build_income_entry(income_record: dict[str, Any], *, debit_account: str | None = None) -> dict[str, Any]:
     """根据一笔收入台账记录生成确认收入的凭证。
 
-    借：银行存款 / 应收账款（含税金额）
-    贷：主营业务收入（不含税金额）+ 应交税费—应交增值税（税额）
+    正常收入：
+      借：银行存款 / 应收账款（含税金额）
+      贷：主营业务收入（不含税金额）+ 应交税费—应交增值税（税额）
+    红字收入（负数）：自动生成红字冲销分录（借贷方向相反、金额取正）：
+      借：主营业务收入 + 应交税费—应交增值税
+      贷：银行存款 / 应收账款
     """
     if not isinstance(income_record, dict):
         raise ValueError("收入记录必须是 dict")
     inclusive = round2(income_record.get("inclusive_amount"))
     exclusive = round2(income_record.get("exclusive_amount"))
+    invoice_type = str(income_record.get("invoice_type") or "普票")
+    debit_account = str(debit_account or _INCOME_DEBIT_ACCOUNT.get(invoice_type, _INCOME_DEBIT_DEFAULT))
+    client = str(income_record.get("client") or "").strip()
+    description = str(income_record.get("description") or "").strip()
+
+    if inclusive < 0:
+        abs_inclusive = abs(inclusive)
+        abs_exclusive = min(abs(exclusive), abs_inclusive)
+        if abs_exclusive <= 0 and abs_inclusive > 0:
+            abs_exclusive, _ = models.derive_exclusive(abs_inclusive)
+            abs_exclusive = min(abs_exclusive, abs_inclusive)
+        vat = round2(abs_inclusive - abs_exclusive)
+        lines = [_line("主营业务收入", "借", abs_exclusive)]
+        if vat > 0:
+            lines.append(_line("应交税费—应交增值税", "借", vat))
+        lines.append(_line(debit_account, "贷", abs_inclusive))
+        summary = "红冲收入"
+        if client:
+            summary += f"：{client}"
+        if description:
+            summary += f"（{description}）"
+        return _entry(
+            income_record.get("date"),
+            summary,
+            lines,
+            voucher_type="收入",
+            source_ref=str(income_record.get("id") or ""),
+        )
+
     if inclusive > 0 and exclusive <= 0:
         exclusive, _ = models.derive_exclusive(inclusive)
     exclusive = min(exclusive, inclusive)
     vat = round2(inclusive - exclusive)
-    invoice_type = str(income_record.get("invoice_type") or "普票")
-    debit_account = str(debit_account or _INCOME_DEBIT_ACCOUNT.get(invoice_type, _INCOME_DEBIT_DEFAULT))
 
     lines = [_line(debit_account, "借", inclusive), _line("主营业务收入", "贷", exclusive)]
     if vat > 0:
         lines.append(_line("应交税费—应交增值税", "贷", vat))
-    client = str(income_record.get("client") or "").strip()
-    description = str(income_record.get("description") or "").strip()
     summary = "确认收入"
     if client:
         summary += f"：{client}"
@@ -149,8 +178,8 @@ def build_income_entry(income_record: dict[str, Any], *, debit_account: str | No
 def build_expense_entry(expense_record: dict[str, Any], pay_method: str = "bank") -> dict[str, Any]:
     """根据一笔费用记录生成费用凭证。
 
-    借：管理费用—XX / 研发支出—XX
-    贷：银行存款（默认）/ 库存现金 / 应付账款
+    正常费用：借 管理费用—XX / 研发支出—XX；贷 银行存款 / 现金 / 应付账款。
+    红字费用（负数）：反向冲销（借 银行存款/应付账款；贷 费用科目），金额取正。
     """
     if not isinstance(expense_record, dict):
         raise ValueError("费用记录必须是 dict")
@@ -167,6 +196,16 @@ def build_expense_entry(expense_record: dict[str, Any], pay_method: str = "bank"
     if credit_account is None:
         raise ValueError(f"付款方式「{pay_method}」不合法，可选：bank / cash / credit")
     description = str(expense_record.get("description") or "").strip() or f"{category}支出"
+    if amount < 0:
+        abs_amount = abs(amount)
+        lines = [_line(credit_account, "借", abs_amount), _line(debit_account, "贷", abs_amount)]
+        return _entry(
+            expense_record.get("date"),
+            f"红冲{description}",
+            lines,
+            voucher_type="费用",
+            source_ref=str(expense_record.get("id") or ""),
+        )
     lines = [_line(debit_account, "借", amount), _line(credit_account, "贷", amount)]
     return _entry(
         expense_record.get("date"),

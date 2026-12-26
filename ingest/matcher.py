@@ -64,21 +64,25 @@ def score_pair(
     reasons: list[str] = result["reasons"]
     invoice_direction = str(invoice.get("direction") or "")
     transaction_direction = str(transaction.get("direction") or "")
+    invoice_total = round2(invoice.get("total_inclusive"))
+    is_red = invoice_total < 0
     expected_transaction_direction = {"销项": "收入", "进项": "支出"}.get(invoice_direction)
     if expected_transaction_direction is None:
         reasons.append(f"发票方向「{invoice_direction or '未知'}」无法识别，不可匹配")
         return result
+    if is_red:
+        # 红字发票是冲销/退款：销项红字通常对应银行支出，进项红字通常对应银行收入。
+        expected_transaction_direction = "支出" if expected_transaction_direction == "收入" else "收入"
     if transaction_direction != expected_transaction_direction:
         reasons.append(
-            f"方向不符：发票为{invoice_direction}，流水为{transaction_direction or '未知'}"
+            f"方向不符：发票为{invoice_direction}{'（红字）' if is_red else ''}，流水为{transaction_direction or '未知'}"
             f"（应匹配{expected_transaction_direction}）"
         )
         return result
-    reasons.append(f"方向一致：{invoice_direction} ↔ {expected_transaction_direction}")
+    reasons.append(f"方向一致：{invoice_direction}{'（红字）' if is_red else ''} ↔ {expected_transaction_direction}")
 
-    invoice_total = round2(invoice.get("total_inclusive"))
     transaction_amount = round2(transaction.get("amount"))
-    amount_diff = round2(abs(invoice_total - transaction_amount))
+    amount_diff = round2(abs(abs(invoice_total) - abs(transaction_amount)))
     denominator = max(abs(invoice_total), abs(transaction_amount), 0.01)
     ratio = amount_diff / denominator
     result["amount_diff"] = amount_diff
@@ -270,6 +274,18 @@ def _guess_expense_category(*texts: Any) -> str:
     return "其他"
 
 
+def _invoice_ledger_amounts(invoice: dict[str, Any], total: float) -> tuple[float | None, float | None]:
+    """从发票取不含税金额/税额；与价税合计勾稽一致才使用，否则交给台账按征收率推导。"""
+    try:
+        exclusive = round2(invoice.get("amount_exclusive"))
+        tax = round2(invoice.get("tax_amount"))
+    except Exception:  # noqa: BLE001
+        return None, None
+    if abs(exclusive + tax - total) <= 0.02 and (exclusive != 0 or tax != 0 or total == 0):
+        return exclusive, tax
+    return None, None
+
+
 def _invoice_description(invoice: dict[str, Any], transaction: dict[str, Any]) -> str:
     """生成台账摘要：优先流水摘要，其次发票项目名称，最后发票类型+号码。"""
     item_name = str(invoice.get("item_name") or "").strip()
@@ -319,11 +335,15 @@ def confirm_match(match_id: str, *, post_journal: bool = True) -> dict[str, Any]
     invoice_direction = str(invoice.get("direction") or "")
     invoice_total = round2(invoice.get("total_inclusive"))
     transaction_amount = round2(transaction.get("amount"))
+    is_red = invoice_total < 0
+    exclusive, vat = _invoice_ledger_amounts(invoice, invoice_total)
     warnings: list[str] = []
-    if abs(invoice_total - transaction_amount) > 0.01:
+    if is_red:
+        warnings.append("红字发票金额为负数，将按红字冲销生成反向凭证。")
+    if abs(abs(invoice_total) - abs(transaction_amount)) > 0.01:
         warnings.append(
             f"发票价税合计 {invoice_total:.2f} 元与流水金额 {transaction_amount:.2f} 元相差 "
-            f"{abs(invoice_total - transaction_amount):.2f} 元，已按发票金额入账，请核对。"
+            f"{abs(abs(invoice_total) - abs(transaction_amount)):.2f} 元，已按发票金额入账，请核对。"
         )
     entry_date = _first_text(invoice.get("invoice_date"), transaction.get("transaction_date"))
     ensure_open(entry_date, action="票据匹配入账")
@@ -341,6 +361,9 @@ def confirm_match(match_id: str, *, post_journal: bool = True) -> dict[str, Any]
             description=description,
             invoice_no=_first_text(invoice.get("invoice_no")),
             note="票据流水匹配入账",
+            exclusive_amount=exclusive,
+            vat_amount=vat,
+            allow_negative=is_red,
         )
         entry = journal.build_income_entry(record)
     elif invoice_direction == "进项":
@@ -354,6 +377,7 @@ def confirm_match(match_id: str, *, post_journal: bool = True) -> dict[str, Any]
             vendor=_first_text(invoice.get("seller")),
             receipt_no=_first_text(invoice.get("invoice_no")),
             note="进项发票入账（小规模不抵扣）",
+            allow_negative=is_red,
         )
         entry = journal.build_expense_entry(record)
     else:
@@ -413,6 +437,11 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
     description = _invoice_description(invoice, {})
     total = round2(invoice.get("total_inclusive"))
     direction = str(invoice.get("direction") or "")
+    is_red = total < 0
+    exclusive, vat = _invoice_ledger_amounts(invoice, total)
+    warnings: list[str] = []
+    if is_red:
+        warnings.append("红字发票金额为负数：按红字冲销生成反向凭证，台账记录负数；不生成应收/应付未结项。")
     if direction == "销项":
         record = income_ledger.add_income(
             entry_date,
@@ -422,7 +451,10 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
             category=_guess_income_category(description),
             description=description,
             invoice_no=invoice_no,
-            note="发票查重任务直接入账",
+            note="红字发票直接入账" if is_red else "发票查重任务直接入账",
+            exclusive_amount=exclusive,
+            vat_amount=vat,
+            allow_negative=is_red,
         )
         entry = journal.build_income_entry(
             record, debit_account="银行存款" if settlement == "paid" else "应收账款"
@@ -437,7 +469,8 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
             is_rd_related=False,
             vendor=_first_text(invoice.get("seller")),
             receipt_no=invoice_no,
-            note="进项发票直接入账（小规模不抵扣）",
+            note="红字发票直接入账（小规模不抵扣）" if is_red else "进项发票直接入账（小规模不抵扣）",
+            allow_negative=is_red,
         )
         entry = journal.build_expense_entry(record, pay_method="bank" if settlement == "paid" else "credit")
         kind = "费用"
@@ -445,7 +478,7 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
         raise ValueError(f"发票方向「{direction or '未知'}」无法识别，不能直接入账。")
 
     posted = _posted_journal(entry)
-    if settlement != "paid":
+    if settlement != "paid" and total > 0:
         open_items.create(
             "应收" if direction == "销项" else "应付",
             date=entry_date,
@@ -456,6 +489,8 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
             ledger_id=str(record.get("id") or ""),
             note="发票直接入账-未收款" if direction == "销项" else "发票直接入账-未付款",
         )
+    elif settlement != "paid" and is_red:
+        warnings.append("红字发票未收款不生成应收/应付；如已退款请选「已收款/已付款」，否则请与原蓝字发票/往来核对。")
     updated = invoice_table.update(str(invoice_id), {
         "status": "已入账",
         "note": (str(invoice.get("note") or "") + "；" + (note or "查重任务直接入账")).strip("；"),
@@ -474,7 +509,10 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
         f"收款状态 {'已收/已付' if settlement == 'paid' else '未收/未付'}，"
         f"凭证 {(posted or {}).get('entry_no') or '（未记账）'}",
     )
-    return {"ok": True, "invoice": updated, "ledger": {"kind": kind, "record": record}, "journal": posted, "settlement": settlement}
+    return {
+        "ok": True, "invoice": updated, "ledger": {"kind": kind, "record": record},
+        "journal": posted, "settlement": settlement, "warnings": warnings,
+    }
 
 
 def _invoice_has_ledger(invoice: dict[str, Any]) -> bool:

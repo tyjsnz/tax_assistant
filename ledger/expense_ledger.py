@@ -120,8 +120,12 @@ def add_expense(
     vendor: str = "",
     receipt_no: str = "",
     note: str = "",
+    allow_negative: bool = False,
 ) -> dict[str, Any]:
-    """新增一笔费用台账记录，返回写库后的完整记录（含自动编号与创建时间）。"""
+    """新增一笔费用台账记录，返回写库后的完整记录（含自动编号与创建时间）。
+
+    ``allow_negative=True`` 用于红字费用发票。
+    """
     record = models.normalize_expense(
         {
             "date": date,
@@ -133,7 +137,8 @@ def add_expense(
             "vendor": vendor,
             "receipt_no": receipt_no,
             "note": note,
-        }
+        },
+        allow_negative=allow_negative,
     )
     locks.ensure_open(record["date"], action="新增费用")
     added = table(TABLE_NAME).append(record)
@@ -172,7 +177,10 @@ def update_expense(expense_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         if key in ("id", "created_at"):
             continue
         merged[key] = value
-    record = models.normalize_expense(merged)
+    record = models.normalize_expense(
+        merged,
+        allow_negative=float(current.get("amount") or 0) < 0 or float(merged.get("amount") or 0) < 0,
+    )
     locks.ensure_open(record["date"], action="修改费用")
     updated = table(TABLE_NAME).update(expense_id, record)
     log_user_action(

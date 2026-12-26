@@ -838,11 +838,14 @@ TABLE_NAMES: tuple[str, ...] = tuple(TABLE_DEFS)
 # =============================================================================
 # 规范化函数（供 CRUD 调用，返回可直接写库的字典）
 # =============================================================================
-def normalize_income(payload: dict[str, Any]) -> dict[str, Any]:
-    """规范化收入台账记录；自动推导不含税金额与增值税额。"""
+def normalize_income(payload: dict[str, Any], *, allow_negative: bool = False) -> dict[str, Any]:
+    """规范化收入台账记录；自动推导不含税金额与增值税额。
+
+    ``allow_negative=True`` 用于红字（负数）发票入账；手工录入默认仍禁止负数。
+    """
     invoice_type = _one_of(payload.get("invoice_type"), INVOICE_TYPES, "普票", "发票类型")
     inclusive = money(payload.get("inclusive_amount"))
-    if inclusive < 0:
+    if inclusive < 0 and not allow_negative:
         raise ValueError("含税金额不能为负数")
     exclusive = payload.get("exclusive_amount")
     vat = payload.get("vat_amount")
@@ -867,10 +870,13 @@ def normalize_income(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def normalize_expense(payload: dict[str, Any]) -> dict[str, Any]:
-    """规范化费用台账记录（小规模纳税人进项不可抵扣，金额即成本）。"""
+def normalize_expense(payload: dict[str, Any], *, allow_negative: bool = False) -> dict[str, Any]:
+    """规范化费用台账记录（小规模纳税人进项不可抵扣，金额即成本）。
+
+    ``allow_negative=True`` 用于红字（负数）费用发票入账；手工录入默认仍禁止负数。
+    """
     amount = money(payload.get("amount"))
-    if amount < 0:
+    if amount < 0 and not allow_negative:
         raise ValueError("费用金额不能为负数")
     return {
         "date": normalize_date(payload.get("date")),

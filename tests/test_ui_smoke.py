@@ -1014,3 +1014,33 @@ def test_collector_direct_posting_link_to_ingest() -> None:
     body = "\n".join(str(item.value) for item in [*at.markdown, *at.info, *at.caption])
     assert "没有银行流水" in body
     assert "你从「发票归集 → 查重核对」过来" in body
+
+
+def test_direct_red_invoice_posting_ui() -> None:
+    """直接入账：负数红字发票应能生成负收入台账与红字冲销凭证。"""
+    from ledger import store
+
+    inv = store.table("invoices").append({
+        "invoice_no": "UIRED-759.21", "invoice_date": "2026-11-12", "direction": "销项",
+        "seller": "禄劝云睿网络科技开发有限公司", "buyer": "财付通支付科技有限公司",
+        "item_name": "*生产生活服务*其他生产生活服务",
+        "amount_exclusive": -751.69, "tax_amount": -7.52, "total_inclusive": -759.21,
+        "invoice_type": "普票", "status": "待匹配",
+    })
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（红字直接入账前）")
+    options = list(at.selectbox(key="ingest_direct_select").options)
+    assert any("财付通支付科技有限公司" in option and "759.21" in option for option in options)
+    at.button(key="ingest_direct_post").click().run()
+    _assert_clean(at, "票据与流水（红字直接入账后）")
+    assert store.table("invoices").get(inv["id"])["status"] == "已入账"
+    rows = store.table("income").read()
+    assert len(rows) == 1
+    assert float(rows[0]["inclusive_amount"]) == -759.21
+    assert float(rows[0]["exclusive_amount"]) == -751.69
+    assert float(rows[0]["vat_amount"]) == -7.52
+    assert store.table("journal_entries").count() >= 1
+    assert store.table("open_items").count() == 0
+    warnings = "\n".join(str(x.value) for x in at.warning)
+    assert "红字" in warnings
