@@ -5,6 +5,8 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
+import config
+
 from ingest import collector, invoice_reconcile
 from ingest.invoice_parser import invoice_counterparty, invoice_item_name
 from ui.components import downloads
@@ -119,13 +121,24 @@ def _render_ocr() -> None:
         "用 DeepSeek OCR 识别拍照/扫描发票的号码、日期、金额、购销方；只做预览，"
         "确认后才入发票池，不直接入账、不替代查验。"
     )
-    if not deepseek_tools.is_configured():
-        st.warning("未配置 DeepSeek API Key，OCR 不可用；请先到「设置 → API 与模型」填写。")
-        if st.button("⚙️ 去设置", key="collector_ocr_goto_settings"):
+    key_ready = deepseek_tools.is_configured()
+    st.info(
+        "OCR 使用「⚙️ 设置 → API 与模型」里的**全局 DeepSeek API Key**，和 AI 助手/政策联网核验共用同一个，"
+        "本页没有单独的 OCR Key，也不需要重复填写。\n"
+        f"当前全局 Key：{'✅ 已配置（' + config.mask_key() + '）' if key_ready else '⚠️ 未配置'}",
+        icon="🔑",
+    )
+    if not key_ready:
+        st.warning("请到「⚙️ 设置 → API 与模型」填写一次全局 DeepSeek API Key；OCR 页不再单独保存 Key。")
+        if st.button("⚙️ 去设置填写全局 Key", key="collector_ocr_goto_settings", type="primary"):
             from ui.components import nav
 
             nav.goto(nav.PAGE_SETTINGS)
         return
+    if st.button("🔑 查看/修改全局 Key", key="collector_ocr_view_global_key", width="content"):
+        from ui.components import nav
+
+        nav.goto(nav.PAGE_SETTINGS)
     st.info(
         "隐私提示：上传的发票图片/PDF 会发送到 DeepSeek OCR 服务；请确认你同意后再使用。"
         "处理完成后系统不保留上传原文件（仅保留发票字段与 OCR 文本摘要）。",

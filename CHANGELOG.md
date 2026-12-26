@@ -3,6 +3,18 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本号遵循语义化版本 `MAJOR.MINOR.PATCH`。
 
+## [v1.68.9] - 2026-12-26
+
+### 确认并明确：发票 OCR 使用全局 DeepSeek API Key
+- 代码层面只有一个全局 Key（`config.get_llm_config()["api_key"]`），OCR/AI 助手/政策联网核验共用；OCR 页没有独立 Key 存储；
+- 发票归集 → 发票 OCR 页新增明确的 Key 状态：
+  - 显示“使用设置→API与模型里的全局 Key，本页没有单独的 OCR Key，也不需要重复填写”；
+  - 已配置：显示脱敏 Key（sk-****）+「查看/修改全局 Key」；
+  - 未配置：提示到设置填写一次，不再让用户误以为要在 OCR 页另填；
+- 设置页 API Key 下新增说明：全局 Key 同时用于 AI 助手、发票 OCR、政策联网核验；
+- README/USER_GUIDE 文案同步；
+- 969 项测试通过；同步在线演示，本地构建 macOS arm64，不上传可执行程序。
+
 ## [v1.68.8] - 2026-12-26
 
 ### 修复：红字（负数）发票无法直接入账

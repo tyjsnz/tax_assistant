@@ -1044,3 +1044,29 @@ def test_direct_red_invoice_posting_ui() -> None:
     assert store.table("open_items").count() == 0
     warnings = "\n".join(str(x.value) for x in at.warning)
     assert "红字" in warnings
+
+
+def test_ocr_uses_global_deepseek_key_only() -> None:
+    """发票 OCR 只使用设置里的全局 DeepSeek Key，不出现单独的 OCR Key 输入。"""
+    at = _new_app()
+    _goto(at, "📬 发票归集")
+    _assert_clean(at, "发票归集（OCR 全局 Key 未配置）")
+    info = "\n".join(str(item.value) for item in at.info)
+    assert "全局 DeepSeek API Key" in info
+    assert "本页没有单独的 OCR Key" in info
+    assert at.button(key="collector_ocr_goto_settings") is not None
+    assert not any("ocr" in str(getattr(widget, "key", "")).lower() and "key" in str(getattr(widget, "key", "")).lower() for widget in at.text_input)
+
+    import config
+    config.set_api_key("sk-test-global-ocr-key")
+    at = _new_app()
+    _goto(at, "📬 发票归集")
+    _assert_clean(at, "发票归集（OCR 全局 Key 已配置）")
+    info = "\n".join(str(item.value) for item in at.info)
+    assert "已配置" in info and "全局 DeepSeek API Key" in info
+    assert "sk-test-global-ocr-key" not in info  # 只显示脱敏
+    assert at.button(key="collector_ocr_view_global_key") is not None
+    at.button(key="collector_ocr_view_global_key").click().run()
+    _assert_clean(at, "设置（从 OCR 查看全局 Key）")
+    captions = "\n".join(str(item.value) for item in at.caption)
+    assert "全局 DeepSeek API Key" in captions

@@ -135,6 +135,10 @@ def _render_api_tab() -> None:
     st.caption(
         f"当前状态：{'✅ 已配置' if configured else '⚠️ 未配置'} · 脱敏显示：{snapshot.get('api_key_masked') or config.mask_key()}"
     )
+    st.caption(
+        "🔑 这是**全局 DeepSeek API Key**：AI 助手、发票 OCR、政策联网核验共用同一个；"
+        "发票归集 → 发票 OCR 等页面不需要、也没有单独的 Key 输入框。修改这里即可全局生效。"
+    )
     if st.button("🔌 测试连接", key="settings_test_connection", width="content"):
         _test_connection()
     if not configured:
