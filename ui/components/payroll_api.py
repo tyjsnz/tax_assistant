@@ -501,11 +501,27 @@ def recalc_period(period: str) -> dict:
     return dict(module.recalc_period(period))
 
 
-def confirm_period(period: str, *, post_journal: bool = True) -> dict:
+def confirm_period(period: str, *, post_journal: bool = True, sync_expense: bool = False) -> dict:
     module = _require("ledger.payroll", "确认工资表")
     if not hasattr(module, "confirm_period"):
         raise ValueError("确认工资表暂不可用：ledger.payroll.confirm_period 未实现。")
-    return dict(module.confirm_period(period, post_journal=bool(post_journal)))
+    return dict(module.confirm_period(period, post_journal=bool(post_journal), sync_expense=bool(sync_expense)))
+
+
+def sync_expense_ledger(period: str) -> dict:
+    """把本月已确认工资/单位社保/单位公积金同步到费用台账（可选、幂等）。"""
+    module = _require("ledger.payroll", "工资费用同步")
+    if not hasattr(module, "sync_expense_ledger"):
+        raise ValueError("工资费用同步暂不可用：ledger.payroll.sync_expense_ledger 未实现。")
+    return dict(module.sync_expense_ledger(period))
+
+
+def expense_sync_status(period: str) -> dict:
+    """查询本月工资是否已同步费用台账。"""
+    module = _require("ledger.payroll", "工资费用同步状态")
+    if not hasattr(module, "expense_sync_status"):
+        return {"period": period, "synced": False, "count": 0, "amount": 0.0, "rows": []}
+    return dict(module.expense_sync_status(period))
 
 
 def mark_period_declared(period: str) -> dict:
@@ -670,6 +686,8 @@ __all__ = [
     "build_payroll",
     "recalc_period",
     "confirm_period",
+    "sync_expense_ledger",
+    "expense_sync_status",
     "mark_period_declared",
     "mark_zero_declaration",
     "update_payroll_row",

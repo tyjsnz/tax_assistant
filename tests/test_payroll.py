@@ -630,3 +630,64 @@ def test_confirm_employer_social_and_housing_entries():
     assert credits["应付职工薪酬—住房公积金"] == pytest.approx(400.0)
     assert result["totals"]["employer_total"] == pytest.approx(1200.0)
     assert any("已按员工档案单位费率" in warning for warning in result["warnings"])
+
+
+# =============================================================================
+# 工资费用同步到费用台账（可选）
+# =============================================================================
+def test_confirm_with_sync_expense_creates_salary_social_housing_rows():
+    employee = _add_employee({
+        "name": "费用同步员工", "employee_no": "SYNC-1",
+        "company_social_rate": 10.0, "company_housing_rate": 5.0,
+    })
+    _recalc_row("2026-03", employee, gross=15000.0, social_insurance=800.0, housing_fund=800.0)
+    result = payroll.confirm_period("2026-03", sync_expense=True)
+    sync = result["expense_sync"]
+    assert sync["synced"] == 3
+    assert sync["amount"] == pytest.approx(15000 + 800 + 400)
+    rows = table("expense").read()
+    by_cat = {row["category"]: row for row in rows}
+    assert by_cat["工资"]["amount"] == pytest.approx(15000.0)
+    assert by_cat["工资"]["is_rd_related"] is False
+    assert by_cat["社保"]["amount"] == pytest.approx(800.0)
+    assert by_cat["公积金"]["amount"] == pytest.approx(400.0)
+    assert all("工资表同步:2026-03" in row["note"] for row in rows)
+    # 不重复生成凭证：工资计提、发放、单位社保/公积金计提，共 3 张
+    assert table("journal_entries").count() == 3
+    # 再次同步幂等，不重复添加费用
+    again = payroll.sync_expense_ledger("2026-03")
+    assert again["skipped"] is True
+    assert again["synced"] == 0
+    assert table("expense").count() == 3
+
+
+def test_sync_expense_splits_rd_and_non_rd_salary():
+    rd = _add_employee({"name": "研发甲", "employee_no": "SYNC-RD", "department": "研发部"})
+    admin = _add_employee({"name": "管理乙", "employee_no": "SYNC-ADMIN", "department": "综合部"})
+    _draft("2026-04", rd, gross=20000.0)
+    _draft("2026-04", admin, gross=10000.0)
+    payroll.recalc_period("2026-04")
+    result = payroll.confirm_period("2026-04", sync_expense=True)
+    assert result["expense_sync"]["synced"] == 2
+    salary_rows = [row for row in table("expense").read() if row["category"] == "工资"]
+    assert len(salary_rows) == 2
+    assert any(row["is_rd_related"] is True and row["amount"] == pytest.approx(20000.0) for row in salary_rows)
+    assert any(row["is_rd_related"] is False and row["amount"] == pytest.approx(10000.0) for row in salary_rows)
+
+
+def test_sync_expense_after_confirm_without_checkbox():
+    employee = _add_employee({"name": "后补同步", "employee_no": "SYNC-LATER"})
+    _recalc_row("2026-05", employee, gross=12000.0)
+    payroll.confirm_period("2026-05")  # 不勾选
+    assert table("expense").count() == 0
+    assert payroll.expense_sync_status("2026-05")["synced"] is False
+    result = payroll.sync_expense_ledger("2026-05")
+    assert result["synced"] == 1
+    assert result["amount"] == pytest.approx(12000.0)
+    assert table("expense").read()[0]["category"] == "工资"
+    assert payroll.expense_sync_status("2026-05")["synced"] is True
+
+
+def test_sync_expense_requires_payroll_voucher_first():
+    with pytest.raises(ValueError, match="尚未生成工资凭证"):
+        payroll.sync_expense_ledger("2026-06")

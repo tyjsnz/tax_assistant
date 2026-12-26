@@ -1070,3 +1070,69 @@ def test_ocr_uses_global_deepseek_key_only() -> None:
     _assert_clean(at, "设置（从 OCR 查看全局 Key）")
     captions = "\n".join(str(item.value) for item in at.caption)
     assert "全局 DeepSeek API Key" in captions
+
+
+def test_payroll_confirm_can_sync_expense_ledger() -> None:
+    """月度工资表：勾选“同时计入费用台账”后，确认凭证应生成工资/社保/公积金费用记录。"""
+    import ledger
+    from ledger import employees, payroll
+    from ui.components import payroll_api as PA
+
+    month = PA.current_month_key()
+    employee = employees.add_employee({
+        "name": "同步UI员工", "employee_no": "SYNCUI001", "hire_date": "2026-01-01",
+        "social_insurance_base": 8000.0, "housing_fund_base": 8000.0,
+        "company_social_rate": 10.0, "company_housing_rate": 5.0,
+    })
+    payroll.build_payroll(month, employee_ids=[employee["id"]])
+    row = next(item for item in payroll.list_payroll(month) if item["employee_id"] == employee["id"])
+    payroll.update_payroll_row(row["id"], {"gross_salary": 12000.0, "social_insurance": 800.0, "housing_fund": 800.0})
+    payroll.recalc_period(month)
+
+    at = _new_app()
+    _goto(at, "👥 员工与工资")
+    _assert_clean(at, "员工与工资（费用同步前）")
+    assert at.checkbox(key="payroll_sync_expense") is not None
+    at.checkbox(key="payroll_sync_expense").set_value(True).run()
+    at.button(key="payroll_confirm").click().run()
+    _assert_clean(at, "员工与工资（确认并同步费用）")
+    rows = ledger.table("expense").read()
+    by_cat = {row["category"]: row for row in rows}
+    assert by_cat["工资"]["amount"] == pytest.approx(12000.0)
+    assert by_cat["社保"]["amount"] == pytest.approx(800.0)
+    assert by_cat["公积金"]["amount"] == pytest.approx(400.0)
+    assert all("工资表同步:" in row["note"] for row in rows)
+    captions = "\n".join(str(item.value) for item in at.caption)
+    assert "已同步到费用台账" in "\n".join(str(item.value) for item in at.success) or "费用台账" in captions
+
+
+def test_payroll_post_confirm_sync_button() -> None:
+    """先确认凭证未勾选同步，之后可在「本期工资凭证」下方补加到费用台账。"""
+    import ledger
+    from ledger import employees, payroll
+    from ui.components import payroll_api as PA
+
+    month = PA.current_month_key()
+    employee = employees.add_employee({
+        "name": "后补同步UI", "employee_no": "SYNCUI002", "hire_date": "2026-01-01",
+        "social_insurance_base": 0.0, "housing_fund_base": 0.0,
+    })
+    payroll.build_payroll(month, employee_ids=[employee["id"]])
+    row = next(item for item in payroll.list_payroll(month) if item["employee_id"] == employee["id"])
+    payroll.update_payroll_row(row["id"], {"gross_salary": 9000.0, "social_insurance": 0.0, "housing_fund": 0.0})
+    payroll.recalc_period(month)
+    payroll.confirm_period(month)  # 不勾选，仅生成凭证
+    assert ledger.table("expense").count() == 0
+
+    at = _new_app()
+    _goto(at, "👥 员工与工资")
+    _assert_clean(at, "员工与工资（补同步前）")
+    assert at.checkbox(key="payroll_sync_expense_confirm") is not None
+    at.checkbox(key="payroll_sync_expense_confirm").set_value(True).run()
+    at.button(key="payroll_sync_expense_now").click().run()
+    _assert_clean(at, "员工与工资（补同步后）")
+    rows = ledger.table("expense").read()
+    assert len(rows) == 1
+    assert rows[0]["category"] == "工资"
+    assert float(rows[0]["amount"]) == pytest.approx(9000.0)
+    assert "工资表同步:" in rows[0]["note"]

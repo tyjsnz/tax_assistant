@@ -516,6 +516,8 @@ def _build_confirm_entries(period: str, rows: list[dict[str, Any]]) -> tuple[lis
             continue
         company_social = round2(company_social + round2(social_base * social_rate))
         company_housing = round2(company_housing + round2(housing_base * housing_rate))
+    rd_total = round2(sum(_row_income(row) for row in effective if _is_rd_row(row)))
+    management_total = round2(total_gross - rd_total)
     totals = {
         "rows": len(effective),
         "gross": total_gross,
@@ -526,6 +528,9 @@ def _build_confirm_entries(period: str, rows: list[dict[str, Any]]) -> tuple[lis
         "company_social": company_social,
         "company_housing": company_housing,
         "employer_total": round2(company_social + company_housing),
+        # 工资费用台账同步用：研发人员工资 / 非研发工资，与工资计提凭证的借方口径一致
+        "rd_gross": round2(rd_total),
+        "management_gross": round2(management_total),
     }
     if total_gross <= 0:
         return [], totals
@@ -534,8 +539,6 @@ def _build_confirm_entries(period: str, rows: list[dict[str, Any]]) -> tuple[lis
             f"{period} 工资表代扣合计（社保 {total_social:.2f} + 公积金 {total_housing:.2f} + "
             f"个税 {total_tax:.2f}）超过应发工资 {total_gross:.2f} 元，请先修正工资表后再确认。"
         )
-    rd_total = round2(sum(_row_income(row) for row in effective if _is_rd_row(row)))
-    management_total = round2(total_gross - rd_total)
     entry_date = _period_end(period)
     reference = f"PAY-{period}"
 
@@ -602,10 +605,13 @@ def confirm_period(
     *,
     post_journal: bool = True,
     operator: str = "system",
+    sync_expense: bool = False,
 ) -> dict[str, Any]:
     """确认本期工资表：生成「工资计提 + 发放代扣」两张凭证，状态→已确认并写审计日志。
 
     已确认/已申报行不重复入账；本期凭证已存在时跳过重复登记（幂等）；金额为 0 的行不入账。
+    ``sync_expense=True`` 时，在凭证生成后额外把本月工资/单位社保/单位公积金写入费用台账（幂等；
+    不生成额外凭证）。
     """
     text = normalize_month(period)
     locks.ensure_open(text, action="确认工资表")
@@ -672,6 +678,19 @@ def confirm_period(
             confirmed_rows.append(updated)
         else:
             confirmed_rows.append(row)
+    expense_sync: dict[str, Any] | None = None
+    if sync_expense:
+        if float(totals.get("gross") or 0) > 0:
+            try:
+                expense_sync = sync_expense_ledger(text, operator=operator)
+            except Exception as exc:  # noqa: BLE001 - 凭证已生成，费用同步失败不回滚
+                warnings.append(f"工资凭证已生成，但费用台账同步失败：{exc}")
+                expense_sync = {"period": text, "synced": 0, "skipped": True, "error": str(exc)}
+            else:
+                if expense_sync.get("skipped"):
+                    warnings.append(str(expense_sync.get("message") or "费用台账已同步，未重复添加。"))
+        else:
+            warnings.append("本期工资为 0，未同步费用台账。")
     log_user_action(
         "工资表确认",
         f"{text}：本期 {len(rows)} 行（本次确认 {draft_count} 行），"
@@ -684,6 +703,100 @@ def confirm_period(
         "entries": posted_entries,
         "totals": totals,
         "warnings": warnings,
+        "expense_sync": expense_sync,
+    }
+
+
+PAYROLL_SYNC_MARKER = "工资表同步:"
+
+
+def _payroll_sync_marker(period: str) -> str:
+    return f"{PAYROLL_SYNC_MARKER}{period}"
+
+
+def expense_sync_status(period: str) -> dict[str, Any]:
+    """查询本月工资是否已同步到费用台账（按备注 marker 判断，幂等）。"""
+    text = normalize_month(period)
+    marker = _payroll_sync_marker(text)
+    rows = [row for row in table("expense").read() if marker in str(row.get("note") or "")]
+    return {
+        "period": text,
+        "synced": bool(rows),
+        "count": len(rows),
+        "amount": round2(sum(float(row.get("amount") or 0) for row in rows)),
+        "rows": rows,
+    }
+
+
+def sync_expense_ledger(period: str, *, operator: str = "system") -> dict[str, Any]:
+    """把已确认工资凭证对应的工资费用同步到「费用台账」（幂等，可选）。
+
+    写入费用台账（不重复生成凭证，工资凭证已由 confirm_period 生成）：
+    - 工资：按研发/非研发拆分两行（与工资计提凭证借方口径一致），category=工资；
+    - 单位社保：category=社保；
+    - 单位公积金：category=公积金（仅当员工档案维护了单位费率）。
+    若本月已同步过（备注含 工资表同步:YYYY-MM），直接跳过，避免重复费用。
+    """
+    text = normalize_month(period)
+    rows = list_payroll(text)
+    effective = [row for row in rows if not models.parse_bool(row.get("zero_declaration"))]
+    entries = _find_pay_entries(text)
+    if not entries:
+        raise ValueError(f"{text} 尚未生成工资凭证，请先确认工资表并生成凭证，再同步费用台账。")
+    status = expense_sync_status(text)
+    if status["synced"]:
+        return {
+            "period": text, "synced": 0, "skipped": True, "existing": status["rows"],
+            "amount": 0.0, "message": f"{text} 费用台账已有工资表同步记录，未重复添加。",
+        }
+    _entries, totals = _build_confirm_entries(text, rows)
+    gross = round2(totals.get("gross"))
+    if gross <= 0 and not effective:
+        return {"period": text, "synced": 0, "skipped": True, "existing": [], "amount": 0.0, "message": f"{text} 无工资记录，未同步费用台账。"}
+    entry_nos = "、".join(str(item.get("entry_no") or "") for item in entries if item.get("entry_no"))
+    marker = _payroll_sync_marker(text)
+    base_note = f"{marker}；工资凭证 {entry_nos}；操作人 {operator}"
+    entry_date = _period_end(text)
+    payloads: list[dict[str, Any]] = []
+    rd_gross = round2(totals.get("rd_gross"))
+    management_gross = round2(totals.get("management_gross"))
+    if rd_gross > 0:
+        payloads.append({
+            "date": entry_date, "description": f"工资（{text}，研发人员）", "category": "工资",
+            "amount": rd_gross, "is_rd_related": True, "vendor": "员工工资", "receipt_no": "",
+            "note": base_note,
+        })
+    if management_gross > 0:
+        payloads.append({
+            "date": entry_date, "description": f"工资（{text}）", "category": "工资",
+            "amount": management_gross, "is_rd_related": False, "vendor": "员工工资", "receipt_no": "",
+            "note": base_note,
+        })
+    company_social = round2(totals.get("company_social"))
+    company_housing = round2(totals.get("company_housing"))
+    if company_social > 0:
+        payloads.append({
+            "date": entry_date, "description": f"单位社保（{text}）", "category": "社保",
+            "amount": company_social, "is_rd_related": False, "vendor": "社会保险", "receipt_no": "",
+            "note": base_note,
+        })
+    if company_housing > 0:
+        payloads.append({
+            "date": entry_date, "description": f"单位公积金（{text}）", "category": "公积金",
+            "amount": company_housing, "is_rd_related": False, "vendor": "住房公积金", "receipt_no": "",
+            "note": base_note,
+        })
+    from ledger import expense_ledger
+
+    added = [expense_ledger.add_expense(**payload) for payload in payloads]
+    log_user_action(
+        "工资费用同步台账",
+        f"{text}：新增 {len(added)} 条费用台账，合计 {round2(sum(item['amount'] for item in added)):.2f} 元（{marker}）",
+    )
+    return {
+        "period": text, "synced": len(added), "skipped": False,
+        "amount": round2(sum(item["amount"] for item in added)), "rows": added,
+        "message": f"{text} 已同步 {len(added)} 条费用台账，合计 {round2(sum(item['amount'] for item in added)):.2f} 元。",
     }
 
 

@@ -40,6 +40,7 @@ INCOME_CATEGORIES: tuple[str, ...] = ("技术服务", "软件开发", "运维服
 EXPENSE_CATEGORIES: tuple[str, ...] = (
     "工资",
     "社保",
+    "公积金",
     "房租",
     "办公",
     "差旅",

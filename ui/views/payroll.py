@@ -634,16 +634,39 @@ def _recalc_payroll(period: str) -> None:
     st.rerun()
 
 
-def _confirm_payroll(period: str) -> None:
+def _confirm_payroll(period: str, sync_expense: bool = False) -> None:
     try:
-        result = PA.confirm_period(period)
+        result = PA.confirm_period(period, sync_expense=bool(sync_expense))
     except Exception as exc:  # noqa: BLE001 - 期间锁等中文提示
         st.error(f"确认工资表失败：{exc}")
         return
     st.session_state[STATE_CONFIRM_RESULT] = {"period": period, "result": result}
     cache.clear()
     entries = result.get("entries") or []
-    _flash(f"{PA.month_label(period)} 工资表已确认，生成 {len(entries)} 张工资凭证")
+    message = f"{PA.month_label(period)} 工资表已确认，生成 {len(entries)} 张工资凭证"
+    sync = result.get("expense_sync") or {}
+    if sync.get("synced"):
+        message += f"；已同步费用台账 {int(sync.get('synced') or 0)} 条，合计 {F.fmt_money(sync.get('amount'))}"
+    elif sync.get("skipped") and sync.get("message"):
+        message += f"；{sync.get('message')}"
+    _flash(message)
+    for warning in result.get("warnings") or []:
+        if "费用台账" in str(warning):
+            _flash(str(warning), "warning")
+    st.rerun()
+
+
+def _sync_payroll_expense(period: str) -> None:
+    try:
+        result = PA.sync_expense_ledger(period)
+    except Exception as exc:  # noqa: BLE001
+        st.error(f"同步费用台账失败：{exc}")
+        return
+    cache.clear()
+    if result.get("synced"):
+        _flash(f"已同步费用台账 {int(result.get('synced') or 0)} 条，合计 {F.fmt_money(result.get('amount'))}。")
+    else:
+        _flash(str(result.get("message") or "未新增费用台账记录。"), "warning")
     st.rerun()
 
 
@@ -858,11 +881,25 @@ def _render_payroll_tab() -> None:
     existing_rows = PA.list_payroll(period)
     existing_entries = PA.period_entries(period)
     has_draft_rows = any(str(row.get("status")) == "草稿" for row in existing_rows)
-    action_cols = st.columns([2, 2, 2, 2, 3])
+    sync_expense_choice = st.checkbox(
+        "同时把本月工资计入费用台账（可选）",
+        value=False,
+        key="payroll_sync_expense",
+        help=(
+            "勾选后，确认工资凭证时会把本月应发工资（研发/非研发拆分）以及员工档案已维护费率的单位社保、单位公积金，"
+            "一并写入「台账管理 → 费用台账」；只写费用台账，不会重复生成凭证。"
+            "如果已经在费用台账手工录入工资/社保，请不要勾选，避免重复。"
+        ),
+    )
+    st.caption(
+        "不勾选：只生成工资凭证，费用台账不自动增加（确认后仍可在下方「工资费用台账同步」补加）。"
+        "勾选：工资凭证与费用台账一次完成；费用台账已有本月手工工资记录时请勿勾选，避免重复。"
+    )
+    action_cols = st.columns([4, 4, 4, 4, 6])
     actions = [
         ("🧮 生成工资表", "payroll_build", PA.payroll_ready(), lambda: _build_payroll(period)),
         ("🔁 重新计算个税", "payroll_recalc", PA.recalc_ready(), lambda: _recalc_payroll(period)),
-        ("✅ 确认并生成凭证", "payroll_confirm", PA.confirm_ready() and has_draft_rows and not existing_entries, lambda: _confirm_payroll(period)),
+        ("✅ 确认并生成凭证", "payroll_confirm", PA.confirm_ready() and has_draft_rows and not existing_entries, lambda: _confirm_payroll(period, bool(sync_expense_choice))),
         ("📤 标记已申报", "payroll_declare", PA.declare_ready(), lambda: _declare_payroll(period)),
     ]
     for column, (label, key, ready, handler) in zip(action_cols, actions):
@@ -924,10 +961,39 @@ def _render_payroll_tab() -> None:
 
     entries_now = PA.period_entries(period)
     if entries_now:
+        sync_info = PA.expense_sync_status(period)
         with st.container(border=True):
             st.markdown("**🧾 本期工资凭证**")
             st.caption("本期凭证只生成一次；重复点击确认不会新增凭证。")
             st.write("；".join(f"{item.get('entry_no')}（¥{F.fmt_money(item.get('total'))}）" for item in entries_now))
+
+            st.markdown("**📒 工资费用台账同步（可选）**")
+            if sync_info.get("synced"):
+                st.success(
+                    f"已同步到费用台账：{int(sync_info.get('count') or 0)} 条，合计 ¥{F.fmt_money(sync_info.get('amount'))}。"
+                )
+                st.caption(
+                    "同步内容：工资（研发/非研发拆分）、单位社保、单位公积金（如已维护费率）；"
+                    "工资凭证不会重复生成。如删除本期工资凭证，已同步的费用台账记录不会自动删除，请到「台账管理 → 费用台账」处理。"
+                )
+            else:
+                st.info("本月工资尚未同步到费用台账（费用台账不会自动增加）。")
+                st.caption(
+                    "仅在「费用台账尚未手工录入本月工资/社保」时使用；如果已经手工录入了工资/社保，请不要重复同步，"
+                    "否则费用会翻倍。"
+                )
+                confirm_sync = st.checkbox(
+                    "我确认费用台账尚未手工录入本月工资/社保",
+                    key="payroll_sync_expense_confirm",
+                )
+                if st.button(
+                    "➕ 将本月工资计入费用台账",
+                    key="payroll_sync_expense_now",
+                    width="content",
+                    disabled=not confirm_sync,
+                ):
+                    _sync_payroll_expense(period)
+
             confirm_delete = st.checkbox("我确认要删除本期工资凭证（工资行会退回草稿）", key="payroll_delete_entries_confirm")
             if st.button("🗑️ 删除本期工资凭证", key="payroll_delete_entries", width="stretch", disabled=not confirm_delete):
                 _delete_payroll_entries(period)
