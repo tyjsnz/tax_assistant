@@ -258,6 +258,7 @@ def normalize_invoice(raw: dict[str, Any], *, source_format: str = "XML") -> dic
         "invoice_code": invoice_code,
         "invoice_date": invoice_date,
         "invoice_type": kind,
+        "item_name": clean_text(raw.get("item_name"))[:200],
         "issue_method": issue_method,
         "direction": direction,
         "seller": seller,
@@ -274,6 +275,39 @@ def normalize_invoice(raw: dict[str, Any], *, source_format: str = "XML") -> dic
         "review_note": "",
         "verified_at": "",
     }
+
+
+def invoice_item_name(invoice: dict[str, Any]) -> str:
+    """取发票项目名称；兼容旧数据只在 raw_json 中存 ItemName/项目名称 的情况。"""
+    direct = clean_text(invoice.get("item_name"))
+    if direct:
+        return direct
+    raw = invoice.get("raw_json")
+    if isinstance(raw, str):
+        try:
+            import json
+
+            raw = json.loads(raw)
+        except Exception:  # noqa: BLE001
+            raw = None
+    if isinstance(raw, dict):
+        for key in ("ItemName", "项目名称", "货物或应税劳务名称", "item_name"):
+            value = clean_text(raw.get(key))
+            if value:
+                return value[:200]
+    return ""
+
+
+def invoice_counterparty(invoice: dict[str, Any]) -> str:
+    """发票方向对应的对方单位：销项=购买方（开给谁），进项=销售方（谁开的）。"""
+    direction = clean_text(invoice.get("direction"))
+    buyer = clean_text(invoice.get("buyer"))
+    seller = clean_text(invoice.get("seller"))
+    if direction == "销项":
+        return buyer or seller
+    if direction == "进项":
+        return seller or buyer
+    return buyer or seller
 
 
 def _invoice_dedup_key(record: dict[str, Any]) -> str:
@@ -357,6 +391,7 @@ _OFD_CUSTOM_TAG_MAP: dict[str, str] = {
     "TaxTotalAmount": "tax_amount",
     "TaxInclusiveTotalAmount": "total_inclusive",
     "InvoiceType": "invoice_type",
+    "Item": "item_name",
 }
 _OFD_CUSTOM_DATA_MAP: dict[str, str] = {
     "发票号码": "invoice_no",
@@ -448,7 +483,10 @@ def _ofd_custom_tags(archive: zipfile.ZipFile, objects: dict[str, str]) -> dict[
             ]
             value = "".join(objects.get(ref, "") for ref in refs).strip()
             if value:
-                fields[key] = value
+                if key == "item_name" and fields.get(key):
+                    fields[key] = f"{fields[key]}；{value}"
+                else:
+                    fields[key] = value
     return fields
 
 
@@ -851,6 +889,8 @@ __all__ = [
     "parse_invoice_file",
     "parse_invoice_bytes",
     "parse_xml_invoice",
+    "invoice_item_name",
+    "invoice_counterparty",
     "parse_ofd_invoice",
     "parse_pdf_invoice",
     "normalize_invoice",

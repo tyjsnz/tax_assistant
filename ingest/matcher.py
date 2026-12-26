@@ -272,10 +272,10 @@ def _guess_expense_category(*texts: Any) -> str:
 
 def _invoice_description(invoice: dict[str, Any], transaction: dict[str, Any]) -> str:
     """生成台账摘要：优先流水摘要，其次发票项目名称，最后发票类型+号码。"""
-    item_name = ""
+    item_name = str(invoice.get("item_name") or "").strip()
     raw_json = invoice.get("raw_json")
-    if isinstance(raw_json, dict):
-        for key in ("ItemName", "项目名称", "货物或应税劳务名称"):
+    if not item_name and isinstance(raw_json, dict):
+        for key in ("ItemName", "项目名称", "货物或应税劳务名称", "item_name"):
             if raw_json.get(key):
                 item_name = str(raw_json[key]).strip()
                 break

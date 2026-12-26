@@ -122,3 +122,20 @@ def test_direct_posting_invalidates_pending_suggestion_and_blocks_double_post():
     # 未收款直接入账会生成应收。
     from ledger import open_items
     assert any(str(row.get("invoice_no")) == inv["invoice_no"] for row in open_items.list_open_items(kind="应收"))
+
+
+def test_direct_posting_task_has_counterparty_and_item_name():
+    inv, _ = _save_45000_pair()
+    from ingest import invoice_reconcile
+    from ingest.invoice_parser import invoice_counterparty, invoice_item_name
+
+    inv_row = table("invoices").get(inv["id"])
+    assert invoice_counterparty(inv_row) == "湖南省烟草公司郴州市公司"  # 销项显示购买方
+    tasks = invoice_reconcile.build_tasks()
+    task = next(item for item in tasks if item["invoice_id"] == inv["id"])
+    assert task["counterparty"] == "湖南省烟草公司郴州市公司"
+    # 手工补 item_name 后任务应带上票面项目
+    table("invoices").update(inv["id"], {"item_name": "技术服务费"})
+    task = next(item for item in invoice_reconcile.build_tasks() if item["invoice_id"] == inv["id"])
+    assert task["item_name"] == "技术服务费"
+    assert invoice_item_name(table("invoices").get(inv["id"])) == "技术服务费"

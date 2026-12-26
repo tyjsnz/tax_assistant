@@ -40,6 +40,8 @@ def _tax_ofd_bytes(*, invoice_no="26532000000538870411", date="2026年04月07日
 <ofd:TextObject ID="6931"><ofd:TextCode>{tax}</ofd:TextCode></ofd:TextObject>
 <ofd:TextObject ID="6934"><ofd:TextCode>¥</ofd:TextCode></ofd:TextObject>
 <ofd:TextObject ID="6935"><ofd:TextCode>{inclusive}</ofd:TextCode></ofd:TextObject>
+<ofd:TextObject ID="6938"><ofd:TextCode>*现代服务**现代服务*外</ofd:TextCode></ofd:TextObject>
+<ofd:TextObject ID="6939"><ofd:TextCode>包服务费</ofd:TextCode></ofd:TextObject>
 </ofd:Layer></ofd:Content></ofd:Page>'''
     custom_tag = f'''<?xml version="1.0" encoding="UTF-8"?>
 <ofd:root xmlns:ofd="{OFD_NS}" version="1.0">
@@ -50,6 +52,7 @@ def _tax_ofd_bytes(*, invoice_no="26532000000538870411", date="2026年04月07日
 <ofd:TaxExclusiveTotalAmount><ofd:ObjectRef PageRef="61">6929</ofd:ObjectRef><ofd:ObjectRef PageRef="61">6930</ofd:ObjectRef></ofd:TaxExclusiveTotalAmount>
 <ofd:TaxTotalAmount><ofd:ObjectRef PageRef="61">6931</ofd:ObjectRef></ofd:TaxTotalAmount>
 <ofd:TaxInclusiveTotalAmount><ofd:ObjectRef PageRef="61">6934</ofd:ObjectRef><ofd:ObjectRef PageRef="61">6935</ofd:ObjectRef></ofd:TaxInclusiveTotalAmount>
+<ofd:Item><ofd:ObjectRef PageRef="61">6938</ofd:ObjectRef><ofd:ObjectRef PageRef="61">6939</ofd:ObjectRef></ofd:Item>
 </ofd:root>'''
     tpl_xml = f'''<?xml version="1.0" encoding="UTF-8"?>
 <ofd:Template xmlns:ofd="{OFD_NS}"><ofd:Content><ofd:Layer><ofd:TextObject><ofd:TextCode>电子发票（普通发票）</ofd:TextCode></ofd:TextObject></ofd:Layer></ofd:Content></ofd:Template>'''
@@ -76,6 +79,7 @@ def test_tax_ofd_customdata_and_customtag_fields():
     assert inv["amount_exclusive"] == 144.28
     assert inv["tax_amount"] == 0.0
     assert inv["direction"] == "销项"
+    assert inv["item_name"] == "*现代服务**现代服务*外包服务费"
     assert "***" in inv["note"]
     assert result["errors"] == []
 

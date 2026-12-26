@@ -988,13 +988,15 @@ def test_direct_invoice_posting_from_ingest() -> None:
     inv = store.table("invoices").append({
         "invoice_no": "UIDIRECT45000", "invoice_date": "2026-12-07", "direction": "销项",
         "seller": "昆明霖尚科技有限公司", "buyer": "湖南省烟草公司郴州市公司",
-        "total_inclusive": 45000.0, "amount_exclusive": 44554.46, "tax_amount": 445.54,
+        "item_name": "技术服务费", "total_inclusive": 45000.0, "amount_exclusive": 44554.46, "tax_amount": 445.54,
         "invoice_type": "普票", "status": "待匹配",
     })
     at = _new_app()
     _goto(at, "📥 票据与流水")
     _assert_clean(at, "票据与流水（直接入账前）")
     assert at.button(key="ingest_direct_post") is not None
+    options = list(at.selectbox(key="ingest_direct_select").options)
+    assert any("湖南省烟草公司郴州市公司" in option and "技术服务费" in option for option in options), options
     at.button(key="ingest_direct_post").click().run()
     _assert_clean(at, "票据与流水（直接入账后）")
     assert store.table("invoices").get(inv["id"])["status"] == "已入账"

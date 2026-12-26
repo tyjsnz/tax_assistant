@@ -18,6 +18,7 @@ import streamlit as st
 
 import config
 from ingest import invoice_reconcile, invoice_tasks, matcher as ingest_matcher
+from ingest.invoice_parser import invoice_counterparty, invoice_item_name
 from ledger import open_items
 from ui.components import cache, formatting as F, ingest_api as IA, nav, theme, ui
 
@@ -557,6 +558,7 @@ def _match_view(match: dict, invoice_map: dict[str, dict], transaction_map: dict
         "发票对方": invoice_counterparty or "—",
         "发票日期": _pick(invoice, "invoice_date") or _pick(match, "invoice_date"),
         "发票类型": _pick(invoice, "invoice_type") or _pick(match, "invoice_type"),
+        "发票项目": invoice_item_name(invoice) or "—",
         "发票价税合计": F.to_float(_pick(invoice, "total_inclusive") or _pick(match, "total_inclusive", "invoice_total")),
         "流水日期": _pick(transaction, "transaction_date") or _pick(match, "transaction_date", "date"),
         "流水对方": _pick(transaction, "counterparty") or _pick(match, "counterparty"),
@@ -870,6 +872,7 @@ INVOICE_POOL_COLUMNS: list[tuple[str, str, str]] = [
     ("invoice_date", "开票日期", "text"),
     ("invoice_type", "类型", "text"),
     ("direction", "方向", "text"),
+    ("item_name", "发票项目", "text"),
     ("seller", "销售方", "text"),
     ("buyer", "购买方", "text"),
     ("amount_exclusive", "不含税金额", "money"),
@@ -1154,7 +1157,9 @@ def _render_direct_posting() -> None:
         task_frame = pd.DataFrame([
             {
                 "发票号码": task.get("invoice_no"), "开票日期": task.get("invoice_date"),
-                "方向": task.get("direction"), "销售方": task.get("seller"),
+                "方向": task.get("direction"),
+                "对方单位": task.get("counterparty") or "—",
+                "发票项目": task.get("item_name") or "—",
                 "价税合计": task.get("total_inclusive"), "判断": task.get("verdict"),
             }
             for task in direct_tasks
@@ -1163,8 +1168,11 @@ def _render_direct_posting() -> None:
             task_frame, hide_index=True, alt="未入账发票（可直接入账）清单",
             column_config={"价税合计": st.column_config.NumberColumn("价税合计", format="¥%.2f")},
         )
+        st.caption("对方单位：销项发票显示购买方（开给谁）；进项发票显示销售方（谁开的）。发票项目来自票面项目名称，入账后也会写入台账摘要。")
         labels = {
-            f"{task.get('invoice_no')} · {task.get('invoice_date') or '—'} · {task.get('direction') or '—'} · ¥{float(task.get('total_inclusive') or 0):,.2f}": task
+            f"{task.get('invoice_no')} · {task.get('invoice_date') or '—'} · {task.get('direction') or '—'} · "
+            f"对方：{task.get('counterparty') or '—'} · {task.get('item_name') or '（无项目名称）'} · "
+            f"¥{float(task.get('total_inclusive') or 0):,.2f}": task
             for task in direct_tasks
         }
         selected_label = st.selectbox("选择一张未入账发票", list(labels), key="ingest_direct_select")

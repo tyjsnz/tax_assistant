@@ -123,6 +123,8 @@ def build_tasks(recon: dict[str, Any] | None = None) -> list[dict[str, Any]]:
     * 信息冲突不自动入账，任务提示先核对；
     * 一张发票一条任务，避免同一张发票刷出多条待办。
     """
+    from ingest.invoice_parser import invoice_counterparty, invoice_item_name
+
     data = recon or reconcile()
     tasks: list[dict[str, Any]] = []
     seen: set[str] = set()
@@ -147,6 +149,9 @@ def build_tasks(recon: dict[str, Any] | None = None) -> list[dict[str, Any]]:
             "invoice_date": row.get("invoice_date"),
             "direction": row.get("direction"),
             "seller": row.get("seller"),
+            "buyer": row.get("buyer"),
+            "counterparty": invoice_counterparty(row),
+            "item_name": invoice_item_name(row),
             "total_inclusive": row.get("total_inclusive"),
             "verdict": verdict,
             "action": action,

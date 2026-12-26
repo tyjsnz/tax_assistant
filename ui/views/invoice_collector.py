@@ -6,6 +6,7 @@ import pandas as pd
 import streamlit as st
 
 from ingest import collector, invoice_reconcile
+from ingest.invoice_parser import invoice_counterparty, invoice_item_name
 from ui.components import downloads
 from ui.components import nav, theme, ui
 
@@ -378,7 +379,9 @@ def _render_reconcile() -> None:
             {
                 "判断": row.get("verdict"), "发票号码": row.get("invoice_no") or row.get("identity"),
                 "开票日期": row.get("invoice_date"), "方向": row.get("direction"),
-                "销售方": row.get("seller"), "价税合计": row.get("total_inclusive"),
+                "对方单位": invoice_counterparty(row) or "—",
+                "发票项目": invoice_item_name(row) or "—",
+                "价税合计": row.get("total_inclusive"),
                 "台账匹配": row.get("ledger_text"), "重复张数": row.get("duplicate_count"),
                 "备注": row.get("note"),
             }
@@ -388,6 +391,7 @@ def _render_reconcile() -> None:
             frame, hide_index=True, alt="发票池查重与入账核对结果",
             column_config={"价税合计": st.column_config.NumberColumn("价税合计", format="¥%.2f")},
         )
+        st.caption("对方单位：销项发票显示购买方（开给谁）；进项发票显示销售方（谁开的）；发票项目来自票面项目名称。")
         downloads.download_or_save(
             "⬇️ 下载核对结果 CSV",
             data=frame.to_csv(index=False).encode("utf-8-sig"),
