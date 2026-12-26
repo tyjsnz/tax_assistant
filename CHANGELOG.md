@@ -3,6 +3,17 @@
 格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)；
 版本号遵循语义化版本 `MAJOR.MINOR.PATCH`。
 
+## [v1.68.5] - 2026-12-26
+
+### 修复：真实税务 OFD 发票解析失败
+- 支持 OFD.xml 的 `<CustomData Name="发票号码/合计金额/合计税额/开票日期">` 键值；
+- 支持 Doc_0/Tags/CustomTag.xml 语义标签（InvoiceNo/Buyer/Seller/TaxInclusiveTotalAmount 等）按 ObjectRef 反查页面 TextObject；
+- 免税/不征税发票税额 `***` 按 0 处理；价税合计取 TaxInclusiveTotalAmount（缺失时按金额+税额）；
+- 支持负数红冲发票金额；发票类型从“电子发票（普通发票）”识别为普票；
+- 旧式 OriginalInvoice.xml OFD 保持兼容；页面/PDF 等其它格式不变；
+- 真实 8 张 OFD 验证：8/8 解析成功（其中 4 张税额为 ***、1 张负数红冲发票），导入 8 张无错误；
+- 959 项测试通过；同步在线演示，本地构建 macOS arm64，不上传可执行程序。
+
 ## [v1.68.4] - 2026-12-26
 
 ### 交互优化：入账入口统一到「票据与流水」

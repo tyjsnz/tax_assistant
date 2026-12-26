@@ -39,13 +39,13 @@ FIELD_ALIASES: dict[str, tuple[str, ...]] = {
     "invoice_no": ("InvoiceNumber", "InvoiceNo", "发票号码", "发票号", "票据号码"),
     "invoice_code": ("InvoiceCode", "发票代码", "票据代码"),
     "invoice_date": ("IssuTime", "IssueDate", "IssueTime", "开票日期", "日期"),
-    "invoice_type": ("InvoiceType", "发票类型", "票据类型"),
+    "invoice_type": ("InvoiceType", "发票类型", "票据类型", "发票种类"),
     "issue_method": ("IssueMethod", "开票方式"),
     "specific_mark": ("SpecificInvoiceMark", "特殊发票标记"),
     "seller": ("SellerName", "销售方名称", "销售方", "销方名称"),
-    "seller_id": ("SellerId", "销售方识别号", "销方识别号"),
+    "seller_id": ("SellerId", "销售方识别号", "销方识别号", "销售方纳税人识别号"),
     "buyer": ("BuyerName", "购买方名称", "购买方", "购方名称"),
-    "buyer_id": ("BuyerId", "购买方识别号", "购方识别号"),
+    "buyer_id": ("BuyerId", "购买方识别号", "购方识别号", "购买方纳税人识别号"),
     "amount_exclusive": (
         "TotalAmWithoutTax",
         "AmountWithoutTax",
@@ -133,6 +133,11 @@ def _flatten_xml(data: bytes | str) -> tuple[dict[str, str], str]:
         texts.append(text)
         tag = _local_name(element.tag)
         flat.setdefault(tag, text)
+        # OFD 的 OFD.xml 常用 <CustomData Name="发票号码">...</CustomData> 这种键值属性
+        if tag == "CustomData":
+            custom_name = clean_text(element.attrib.get("Name"))
+            if custom_name:
+                flat.setdefault(custom_name, text)
     joined = " ".join(texts)
     if not flat:
         raise ValueError("XML 内容为空，未识别到任何字段")
@@ -340,8 +345,169 @@ def parse_xml_invoice(data: bytes | str) -> dict[str, Any]:
     }
 
 
+#: OFD CustomTag.xml 语义标签 → 发票字段
+_OFD_CUSTOM_TAG_MAP: dict[str, str] = {
+    "InvoiceNo": "invoice_no",
+    "IssueDate": "invoice_date",
+    "BuyerName": "buyer",
+    "BuyerTaxID": "buyer_id",
+    "SellerName": "seller",
+    "SellerTaxID": "seller_id",
+    "TaxExclusiveTotalAmount": "amount_exclusive",
+    "TaxTotalAmount": "tax_amount",
+    "TaxInclusiveTotalAmount": "total_inclusive",
+    "InvoiceType": "invoice_type",
+}
+_OFD_CUSTOM_DATA_MAP: dict[str, str] = {
+    "发票号码": "invoice_no",
+    "开票日期": "invoice_date",
+    "合计金额": "amount_exclusive",
+    "合计税额": "tax_amount",
+    "价税合计": "total_inclusive",
+    "价税合计（小写）": "total_inclusive",
+    "价税合计(小写)": "total_inclusive",
+    "销售方名称": "seller",
+    "销售方": "seller",
+    "购买方名称": "buyer",
+    "购买方": "buyer",
+    "销售方纳税人识别号": "seller_id",
+    "购买方纳税人识别号": "buyer_id",
+    "销售方识别号": "seller_id",
+    "购买方识别号": "buyer_id",
+    "发票类型": "invoice_type",
+    "发票种类": "invoice_type",
+}
+_MONEY_RE = re.compile(r"-?\d[\d,]*\.\d{2}")
+
+
+def _ofd_page_objects(archive: zipfile.ZipFile) -> dict[str, str]:
+    """读取 OFD 页面 Content.xml 的 TextObject ID → 文本，供 CustomTag.xml 反查。"""
+    objects: dict[str, str] = {}
+    for name in archive.namelist():
+        low = name.lower()
+        if "/pages/" not in low or not low.endswith("content.xml"):
+            continue
+        try:
+            root = ET.fromstring(archive.read(name))
+        except Exception:  # noqa: BLE001
+            continue
+        for element in root.iter():
+            if _local_name(element.tag) != "TextObject":
+                continue
+            object_id = str(element.attrib.get("ID") or "").strip()
+            if not object_id:
+                continue
+            pieces = [
+                (child.text or "").strip()
+                for child in element.iter()
+                if _local_name(child.tag) == "TextCode" and (child.text or "").strip()
+            ]
+            if pieces:
+                objects[object_id] = "".join(pieces).strip()
+    return objects
+
+
+def _ofd_custom_data(archive: zipfile.ZipFile) -> dict[str, str]:
+    """读取 OFD.xml 中 <CustomData Name="...">值</CustomData>。"""
+    data: dict[str, str] = {}
+    for name in archive.namelist():
+        if not name.lower().endswith(".xml"):
+            continue
+        try:
+            root = ET.fromstring(archive.read(name))
+        except Exception:  # noqa: BLE001
+            continue
+        for element in root.iter():
+            if _local_name(element.tag) != "CustomData":
+                continue
+            key = clean_text(element.attrib.get("Name"))
+            value = clean_text(element.text)
+            if key and value:
+                data.setdefault(key, value)
+    return data
+
+
+def _ofd_custom_tags(archive: zipfile.ZipFile, objects: dict[str, str]) -> dict[str, str]:
+    """读取 CustomTag.xml，把语义标签（InvoiceNo 等）映射到页面对象文本。"""
+    fields: dict[str, str] = {}
+    for name in archive.namelist():
+        if "customtag" not in name.lower() or not name.lower().endswith(".xml"):
+            continue
+        try:
+            root = ET.fromstring(archive.read(name))
+        except Exception:  # noqa: BLE001
+            continue
+        for element in root.iter():
+            key = _OFD_CUSTOM_TAG_MAP.get(_local_name(element.tag))
+            if not key:
+                continue
+            refs = [
+                (child.text or "").strip()
+                for child in element.iter()
+                if _local_name(child.tag) == "ObjectRef" and (child.text or "").strip()
+            ]
+            value = "".join(objects.get(ref, "") for ref in refs).strip()
+            if value:
+                fields[key] = value
+    return fields
+
+
+def _ofd_all_texts(archive: zipfile.ZipFile) -> list[str]:
+    """收集 OFD 内所有 TextCode 文本（含页面和模板，供发票类型/名称兜底）。"""
+    texts: list[str] = []
+    for name in archive.namelist():
+        if not name.lower().endswith(".xml"):
+            continue
+        try:
+            root = ET.fromstring(archive.read(name))
+        except Exception:  # noqa: BLE001
+            continue
+        for element in root.iter():
+            if _local_name(element.tag) == "TextCode":
+                text = clean_text(element.text)
+                if text:
+                    texts.append(text)
+    return texts
+
+
+def _ofd_fallback_fields(full_text: str, custom: dict[str, str], objects: dict[str, str]) -> dict[str, str]:
+    """没有 CustomTag.xml 时，用页面文本兜底提取关键字段。"""
+    fields: dict[str, str] = {}
+    match = re.search(r"(?<!\d)(\d{20})(?!\d)", full_text)
+    if match:
+        fields["invoice_no"] = match.group(1)
+    match = re.search(r"(\d{4}年\d{1,2}月\d{1,2}日)", full_text)
+    if match:
+        fields["invoice_date"] = match.group(1)
+    # 常见发票版式：购买方名称在前、销售方名称在后
+    names = []
+    for value in list(objects.values()) + [full_text]:
+        for name in re.findall(r"[\u4e00-\u9fa5A-Za-z0-9（）()]{3,60}(?:有限公司|有限责任公司|股份有限公司|合伙企业|中心|研究院|事务所)", value):
+            clean = clean_text(name)
+            if clean and clean not in names and not any(word in clean for word in ("发票", "税务局")):
+                names.append(clean)
+    if len(names) >= 2:
+        fields.setdefault("buyer", names[0])
+        fields.setdefault("seller", names[1])
+    amounts = [float(item.replace(",", "")) for item in _MONEY_RE.findall(full_text)]
+    amounts = [abs(item) for item in amounts if abs(item) > 0]
+    if amounts:
+        fields.setdefault("total_inclusive", f"{max(amounts):.2f}")
+    for key, target in (("合计金额", "amount_exclusive"), ("合计税额", "tax_amount"), ("价税合计", "total_inclusive")):
+        if custom.get(key):
+            fields[target] = custom[key]
+    return fields
+
+
 def parse_ofd_invoice(data: bytes) -> dict[str, Any]:
-    """解析 OFD 发票（zip 容器内查找含发票字段的 XML，优先 OriginalInvoice.xml）。"""
+    """解析 OFD 发票。
+
+    支持两类 OFD：
+    1. 含 ``OriginalInvoice.xml`` 的旧式 OFD（沿用原有扁平 XML 解析）；
+    2. 税务/数电 OFD（Suwell 等）：发票字段可能在 ``OFD.xml`` 的
+       ``<CustomData Name="发票号码">`` 或 ``Doc_0/Tags/CustomTag.xml`` 的
+       语义标签 + 页面 TextObject 引用中，需按对象 ID 反查名称/金额。
+    """
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
     except zipfile.BadZipFile:
@@ -350,9 +516,9 @@ def parse_ofd_invoice(data: bytes) -> dict[str, Any]:
         xml_names = [name for name in archive.namelist() if name.lower().endswith(".xml")]
         if not xml_names:
             return {"ok": False, "invoice": None, "text": "", "errors": ["OFD 内未找到 XML 文件。"]}
-        # 优先 OriginalInvoice.xml / 含 invoice 的条目，其次按名称排序
         xml_names.sort(key=lambda name: (0 if "originalinvoice" in name.lower() else 1 if "invoice" in name.lower() else 2, name))
         texts: list[str] = []
+        flat_all: dict[str, str] = {}
         last_error = ""
         for name in xml_names:
             try:
@@ -366,15 +532,92 @@ def parse_ofd_invoice(data: bytes) -> dict[str, Any]:
                 last_error = f"{name}：{exc}"
                 continue
             texts.append(text)
-            if not (_first(flat, FIELD_ALIASES["invoice_no"]) or _first(flat, FIELD_ALIASES["total_inclusive"])):
-                continue
-            invoice = _invoice_from_flat(flat, text, source_format="OFD")
+            for key, value in flat.items():
+                flat_all.setdefault(key, value)
+
+        objects = _ofd_page_objects(archive)
+        custom = _ofd_custom_data(archive)
+        custom_tags = _ofd_custom_tags(archive, objects)
+        full_text = " ".join(_ofd_all_texts(archive)) or " ".join(texts)
+
+        fields: dict[str, str] = {}
+        # 1) OFD.xml CustomData（发票号码/合计金额/开票日期/购销方税号）
+        for key, value in custom.items():
+            target = _OFD_CUSTOM_DATA_MAP.get(key)
+            if target and value and target not in fields:
+                fields[target] = value
+        # 2) CustomTag.xml 语义标签 → 页面 TextObject（可拿到购销方名称、价税合计）
+        fields.update({key: value for key, value in custom_tags.items() if value})
+        # 3) 旧式 OriginalInvoice.xml 等扁平 XML 字段兜底
+        for key, aliases in FIELD_ALIASES.items():
+            if not fields.get(key):
+                value = _first(flat_all, aliases)
+                if value:
+                    fields[key] = value
+        # 4) 页面文本兜底（无 CustomTag 的 OFD）
+        for key, value in _ofd_fallback_fields(full_text, custom, objects).items():
+            if value and not fields.get(key):
+                fields[key] = value
+
+        note_parts: list[str] = []
+        tax_text = clean_text(fields.get("tax_amount"))
+        if tax_text and not re.search(r"-?\d", tax_text):
+            # 免税/不征税发票的税额常为 ***，按 0 处理，价税合计由合计金额/价税合计字段确定
+            fields["tax_amount"] = ""
+            note_parts.append("OFD 合计税额为「***」（免税/不征税），税额按 0 处理")
+        if not fields.get("total_inclusive"):
+            try:
+                amount = float(str(fields.get("amount_exclusive") or "0").replace(",", "").replace("¥", "").replace("￥", ""))
+                tax = float(str(fields.get("tax_amount") or "0").replace(",", "").replace("¥", "").replace("￥", ""))
+                if amount or tax:
+                    fields["total_inclusive"] = f"{amount + tax:.2f}"
+            except ValueError:
+                pass
+        if not fields.get("invoice_type"):
+            # 传完整类型文本给 detect_invoice_kind（它会识别“普通发票/专用发票/数电票”）
+            if "专用发票" in full_text:
+                fields["invoice_type"] = "专用发票"
+            elif "普通发票" in full_text:
+                fields["invoice_type"] = "普通发票"
+            elif "电子发票" in full_text:
+                fields["invoice_type"] = "电子发票"
+
+        has_invoice_field = bool(fields.get("invoice_no") or fields.get("total_inclusive") or fields.get("amount_exclusive"))
+        if not has_invoice_field:
             return {
-                "ok": True,
-                "invoice": invoice,
-                "text": "\n".join(texts)[:4000],
-                "errors": _field_errors(invoice),
+                "ok": False,
+                "invoice": None,
+                "text": (full_text or " ".join(texts))[:4000],
+                "errors": [last_error or "OFD 内未找到含发票号码/价税合计的 XML。"],
             }
+
+        raw = {
+            "invoice_no": fields.get("invoice_no") or "",
+            "invoice_code": fields.get("invoice_code") or "",
+            "invoice_date": fields.get("invoice_date") or "",
+            "invoice_type": fields.get("invoice_type") or "",
+            "issue_method": fields.get("issue_method") or "",
+            "specific_mark": fields.get("specific_mark") or "",
+            "seller": fields.get("seller") or "",
+            "seller_id": fields.get("seller_id") or "",
+            "buyer": fields.get("buyer") or "",
+            "buyer_id": fields.get("buyer_id") or "",
+            "amount_exclusive": fields.get("amount_exclusive") or "",
+            "tax_amount": fields.get("tax_amount") or "",
+            "total_inclusive": fields.get("total_inclusive") or "",
+            "item_name": fields.get("item_name") or "",
+            "note": "；".join(note_parts),
+            "full_text": full_text or (" ".join(texts))[:4000],
+            "raw_json": {**flat_all, **{k: v for k, v in fields.items() if v}},
+        }
+        invoice = normalize_invoice(raw, source_format="OFD")
+        return {
+            "ok": True,
+            "invoice": invoice,
+            "text": (full_text or " ".join(texts))[:4000],
+            "errors": _field_errors(invoice),
+        }
+
     return {
         "ok": False,
         "invoice": None,
