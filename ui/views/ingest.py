@@ -17,6 +17,8 @@ import pandas as pd
 import streamlit as st
 
 import config
+from ingest import invoice_reconcile, invoice_tasks, matcher as ingest_matcher
+from ledger import open_items
 from ui.components import cache, formatting as F, ingest_api as IA, nav, theme, ui
 
 #: 结果缓存键（跨 rerun 展示上一次导入 / 确认结果）
@@ -143,7 +145,7 @@ def _render_demo_actions() -> None:
         cols = st.columns([3, 2, 5])
         with cols[0]:
             st.caption(
-                "流程：上传发票 / 手动录入 → 导入或手动录入银行流水 → 自动匹配 → 勾选确认入账 → 到「台账管理」核对。"
+                "流程：上传发票 / 手动录入 → 有银行流水：自动匹配 → 确认入账；没有流水/未收款：下方「发票直接入账」→ 到「台账管理」核对。"
             )
         with cols[1]:
             if st.button("🗑️ 清空票据池", key="ingest_reset_pool", width="stretch"):
@@ -1104,6 +1106,187 @@ def _render_pool(kind: str) -> None:
             nav.goto(nav.PAGE_LEDGER)
 
 
+def _render_direct_posting() -> None:
+    """路径 B：没有银行流水 / 未收款时，发票直接入账（原在发票归集→查重核对）。"""
+    section = ui.section(
+        "🧾 没有银行流水？发票直接入账",
+        "路径 B：发票已开、但还没有收到钱 / 没有对应银行流水时，在这里直接生成收入或费用台账与凭证。"
+        "有银行流水请优先用上方「自动匹配 → 确认入账」。",
+    )
+    if st.session_state.pop("ingest_direct_guide", False):
+        st.info(
+            "你从「发票归集 → 查重核对」过来。入账统一在本页完成："
+            "有银行流水用上方自动匹配；没有流水或未收款，就在下面直接入账。",
+            icon="🧭",
+        )
+    with st.expander("❓ 我该用「自动匹配」还是「直接入账」？", expanded=False):
+        st.markdown(
+            "- **有银行流水**：用上方「🔗 自动匹配」→ 勾选建议 →「✅ 确认勾选并入账」；\n"
+            "- **没有银行流水 / 还没收款**：用本区「直接入账」，入账方式选「未收款/未付款（记应收账款/应付账款）」；\n"
+            "- **已经收款但没有导入流水**：也可选「已收款/已付款（记银行存款）」，但建议之后补导流水核对；\n"
+            "- **两张同额发票 + 一笔流水**：一笔流水只能匹配一张发票；另一张未收款发票用「直接入账」挂应收；\n"
+            "- 发票归集 → 查重核对 只负责查重、重复/冲突和台账核对，不再放入账按钮。"
+        )
+    try:
+        result = invoice_reconcile.reconcile()
+    except Exception as exc:  # noqa: BLE001
+        ui.failure("读取发票入账任务失败。", exc, show_traceback=False)
+        return
+    tasks = invoice_reconcile.build_tasks(result)
+    ignored = invoice_tasks.ignored_keys()
+    active = [task for task in tasks if str(task.get("identity")) not in ignored]
+    ignored_tasks = [task for task in tasks if str(task.get("identity")) in ignored]
+    direct_tasks = [task for task in active if str(task.get("verdict")) == "未入账"]
+    other_tasks = [task for task in active if str(task.get("verdict")) != "未入账"]
+
+    if other_tasks:
+        st.warning(
+            f"另有 {len(other_tasks)} 张重复/冲突发票不能在直接入账里处理；"
+            "请先到「📬 发票归集 → 🔍 查重核对」核对重复/冲突。",
+            icon="⚠️",
+        )
+        if st.button("去「发票归集 → 查重核对」核对重复/冲突", key="ingest_direct_goto_collector", width="content"):
+            nav.goto(nav.PAGE_COLLECTOR)
+
+    if not direct_tasks:
+        st.caption("目前没有需要直接入账的未入账发票。如果发票有银行流水，请用上方「🔗 自动匹配」。")
+    else:
+        task_frame = pd.DataFrame([
+            {
+                "发票号码": task.get("invoice_no"), "开票日期": task.get("invoice_date"),
+                "方向": task.get("direction"), "销售方": task.get("seller"),
+                "价税合计": task.get("total_inclusive"), "判断": task.get("verdict"),
+            }
+            for task in direct_tasks
+        ])
+        st.dataframe(
+            task_frame, hide_index=True, alt="未入账发票（可直接入账）清单",
+            column_config={"价税合计": st.column_config.NumberColumn("价税合计", format="¥%.2f")},
+        )
+        labels = {
+            f"{task.get('invoice_no')} · {task.get('invoice_date') or '—'} · {task.get('direction') or '—'} · ¥{float(task.get('total_inclusive') or 0):,.2f}": task
+            for task in direct_tasks
+        }
+        selected_label = st.selectbox("选择一张未入账发票", list(labels), key="ingest_direct_select")
+        selected_task = labels[selected_label]
+        st.markdown("**这张发票收/付款了吗？**")
+        settlement_label = st.radio(
+            "入账方式",
+            ["未收款/未付款（记应收账款/应付账款）", "已收款/已付款（记银行存款）"],
+            index=0,
+            key="ingest_direct_settlement",
+            help="销项未收款记应收账款；进项未付款记应付账款；已经收付款才记银行存款。",
+        )
+        st.caption(
+            "不确定就选「未收款/未付款」：以后银行流水到了再去做收款/付款冲销；"
+            "选错会导致银行存款和往来款对不上。"
+        )
+        settlement = "paid" if "已收" in settlement_label else "unpaid"
+        action_cols = st.columns([2, 2, 4])
+        with action_cols[0]:
+            if st.button(
+                "✅ 直接生成凭证并入账", key="ingest_direct_post", type="primary", width="stretch",
+                help="把这张未入账发票直接生成收入/费用台账与凭证；已有银行流水请优先用自动匹配。",
+            ):
+                try:
+                    post_result = ingest_matcher.post_invoice_direct(
+                        str(selected_task.get("invoice_id")), settlement=settlement
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    ui.failure("直接入账失败，请检查发票信息。", exc, show_traceback=False)
+                else:
+                    cache.clear()
+                    _flash(
+                        f"已直接入账：{post_result['ledger']['kind']}台账 "
+                        f"{post_result['ledger']['record'].get('id')}，"
+                        f"发票 {selected_task.get('invoice_no')}，"
+                        f"{'已收/已付' if settlement == 'paid' else '未收/未付'}，凭证已生成；"
+                        "未收款/未付款可在下方「应收/应付」登记收款/付款。"
+                    )
+                    st.rerun()
+        with action_cols[1]:
+            if st.button("🚫 暂时忽略这张发票", key="ingest_direct_ignore", width="stretch"):
+                invoice_tasks.ignore(str(selected_task.get("identity")), note=str(selected_task.get("verdict")))
+                cache.clear()
+                _flash("已忽略这张发票，可在下方「已忽略」里恢复。")
+                st.rerun()
+        with action_cols[2]:
+            st.caption("：直接入账会和发票池状态联动；同一张发票不会重复入账。")
+
+    if ignored_tasks:
+        with st.expander(f"已忽略的发票任务（{len(ignored_tasks)}）", expanded=False):
+            for task in ignored_tasks:
+                cols = st.columns([5, 2])
+                with cols[0]:
+                    st.caption(f"{task.get('invoice_no')} · {task.get('verdict')} · ¥{float(task.get('total_inclusive') or 0):,.2f}")
+                with cols[1]:
+                    if st.button("恢复", key=f"ingest_direct_restore_{task.get('identity')}", width="stretch"):
+                        invoice_tasks.restore(str(task.get("identity")))
+                        cache.clear()
+                        st.rerun()
+
+
+def _render_open_items() -> None:
+    """应收/应付登记：冲销赊销/赊购。"""
+    st.markdown("### 💰 应收/应付（赊销/赊购）")
+    st.caption(
+        "直接入账时选「未收款/未付款」会生成应收/应付；收到款或付出款后在这里登记，"
+        "系统自动生成收款/付款凭证冲销往来。"
+    )
+    try:
+        items = open_items.list_open_items()
+    except Exception as exc:  # noqa: BLE001
+        st.warning(f"应收应付读取失败：{exc}")
+        return
+    if not items:
+        st.info("当前没有未结清的应收/应付。")
+        return
+    total = sum(float(item.get("amount") or 0) - float(item.get("settled_amount") or 0) for item in items)
+    cols = st.columns(3)
+    cols[0].metric("未结项", len(items))
+    cols[1].metric("应收未结", sum(float(i.get("amount") or 0) - float(i.get("settled_amount") or 0) for i in items if i.get("kind") == "应收"))
+    cols[2].metric("应付未结", sum(float(i.get("amount") or 0) - float(i.get("settled_amount") or 0) for i in items if i.get("kind") == "应付"))
+    frame = pd.DataFrame([
+        {
+            "类型": item.get("kind"), "日期": item.get("date"), "对方": item.get("counterparty"),
+            "发票号码": item.get("invoice_no"), "金额": item.get("amount"),
+            "已结": item.get("settled_amount"),
+            "未结": round(float(item.get("amount") or 0) - float(item.get("settled_amount") or 0), 2),
+            "状态": item.get("status"),
+        }
+        for item in items
+    ])
+    st.dataframe(frame, hide_index=True, width="stretch", column_config={
+        "金额": st.column_config.NumberColumn(format="¥%.2f"),
+        "已结": st.column_config.NumberColumn(format="¥%.2f"),
+        "未结": st.column_config.NumberColumn(format="¥%.2f"),
+    })
+    options = {
+        f"{item.get('kind')} · {item.get('counterparty')} · {item.get('invoice_no')} · 未结 ¥{float(item.get('amount') or 0) - float(item.get('settled_amount') or 0):,.2f}": item
+        for item in items
+    }
+    selected_label = st.selectbox("选择要登记的应收/应付", list(options), key="open_item_select")
+    item = options[selected_label]
+    remaining = round(float(item.get("amount") or 0) - float(item.get("settled_amount") or 0), 2)
+    cols = st.columns([2, 2, 2, 3])
+    with cols[0]:
+        amount = st.number_input("本次收款/付款金额", min_value=0.01, max_value=float(remaining), value=float(remaining), step=100.0, format="%.2f", key="open_item_amount")
+    with cols[1]:
+        method = st.selectbox("方式", ["bank", "cash"], format_func=lambda value: "银行存款" if value == "bank" else "库存现金", key="open_item_method")
+    with cols[2]:
+        from datetime import date as _date
+
+        pay_date = st.date_input("日期", value=_date.today(), key="open_item_date")
+    with cols[3]:
+        note = st.text_input("备注", key="open_item_note")
+        if st.button("登记收款/付款", key="open_item_settle", type="primary", width="stretch"):
+            try:
+                result = open_items.settle(str(item.get("id")), amount=amount, date=pay_date.isoformat(), method=method, note=note)
+                st.success(f"已登记 ¥{result['amount']:,.2f}，剩余未结 ¥{result['remaining']:,.2f}；凭证 {result['journal'].get('entry_no')}。")
+                st.session_state["_open_items_result"] = result
+            except Exception as exc:  # noqa: BLE001
+                st.error(f"登记失败：{exc}")
+
 def _render_pools() -> None:
     ui.section(
         "🗂️ 票据池 / 流水池",
@@ -1140,5 +1323,7 @@ def render() -> None:
     _render_invoice_upload()
     _render_bank_upload()
     _render_matching()
+    _render_direct_posting()
+    _render_open_items()
     _render_pools()
     theme.disclaimer()

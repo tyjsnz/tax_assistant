@@ -311,6 +311,10 @@ def confirm_match(match_id: str, *, post_journal: bool = True) -> dict[str, Any]
     transaction = table(TRANSACTION_TABLE).get(str(match.get("transaction_id")))
     if invoice is None or transaction is None:
         raise ValueError("匹配记录关联的发票或流水已不存在，无法确认入账。")
+    if str(invoice.get("status") or "") == "已入账":
+        raise ValueError("该发票已是「已入账」状态（可能已直接入账），请忽略这条匹配建议，避免重复入账。")
+    if str(transaction.get("status") or "") == "已入账":
+        raise ValueError("该银行流水已是「已入账」状态（已匹配到其他发票），请忽略这条匹配建议，避免重复入账。")
 
     invoice_direction = str(invoice.get("direction") or "")
     invoice_total = round2(invoice.get("total_inclusive"))
@@ -456,6 +460,14 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
         "status": "已入账",
         "note": (str(invoice.get("note") or "") + "；" + (note or "查重任务直接入账")).strip("；"),
     })
+    # 直接入账后，之前为该发票生成的待确认匹配建议应失效，避免重复确认。
+    for match in table(MATCH_TABLE).read():
+        if str(match.get("invoice_id") or "") == str(invoice_id) and str(match.get("status") or "") == "建议":
+            match_table = table(MATCH_TABLE)
+            match_table.update(str(match.get("id")), {
+                "status": "已忽略",
+                "note": (str(match.get("note") or "") + "；发票已直接入账，此建议自动失效").strip("；"),
+            })
     log_user_action(
         "发票直接入账",
         f"发票 {invoice_no or '—'}，{kind}台账 {record.get('id') or '—'}，金额 {total:.2f} 元，"

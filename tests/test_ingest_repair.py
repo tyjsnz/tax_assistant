@@ -99,3 +99,26 @@ def test_update_pool_row_rejects_manual_booked_status():
     # 备注仍可更新；待匹配/已忽略允许
     updated = IA.update_pool_row("invoices", inv["id"], {"note": "备注测试"})
     assert updated["note"] == "备注测试"
+
+
+def test_direct_posting_invalidates_pending_suggestion_and_blocks_double_post():
+    inv, tx = _save_45000_pair()
+    create = matcher.suggest_matches()
+    assert create["count"] == 1
+    match = table("matches").read()[0]
+    # 发票有银行流水时也可直接入账（如未收款），但应让待确认建议失效。
+    posted = matcher.post_invoice_direct(inv["id"], settlement="unpaid")
+    assert posted["ok"] is True
+    assert table("income").count() == 1
+    assert table("matches").get(match["id"])["status"] == "已忽略"
+    with pytest.raises(ValueError, match="已忽略|已是「已入账」状态"):
+        matcher.confirm_match(match["id"])
+    # 即使把建议恢复，发票已入账也不能重复确认。
+    table("matches").update(match["id"], {"status": "建议"})
+    with pytest.raises(ValueError, match="已是「已入账」状态"):
+        matcher.confirm_match(match["id"])
+    with pytest.raises(ValueError, match="已经是「已入账」状态"):
+        matcher.post_invoice_direct(inv["id"], settlement="paid")
+    # 未收款直接入账会生成应收。
+    from ledger import open_items
+    assert any(str(row.get("invoice_no")) == inv["invoice_no"] for row in open_items.list_open_items(kind="应收"))

@@ -731,17 +731,19 @@ def test_invoice_reconcile_tab_renders() -> None:
     assert at.button(key="collector_reconcile_check")
 
 
-def test_invoice_tasks_section_renders() -> None:
-    """发票归集：待生成凭证任务区块存在。"""
+def test_invoice_tasks_moved_to_ingest() -> None:
+    """发票归集→查重核对只做查重；入账直接跳到票据与流水。"""
     at = _new_app()
     _goto(at, "📬 发票归集")
     _assert_clean(at, "发票归集（待办）")
-    texts = "\n".join(str(item.value) for item in at.markdown)
-    assert "待生成凭证任务" in texts
+    texts = "\n".join(str(item.value) for item in [*at.markdown, *at.info])
+    assert "未入账发票去哪里入账" in texts or "发票入账已统一到" in texts
+    assert at.button(key="collector_goto_posting")
+    assert not any(b.key == "collector_task_post" for b in at.button)
 
 
 def test_invoice_task_actions_render() -> None:
-    """发票归集：有待办时显示直接生成凭证/自动匹配/忽略按钮。"""
+    """票据与流水：未入账发票可直接入账；有明确收/付款选择。"""
     from ledger import store
 
     store.table("invoices").append({
@@ -749,11 +751,12 @@ def test_invoice_task_actions_render() -> None:
         "seller": "测试", "buyer": "客户", "total_inclusive": 100, "invoice_type": "普票", "status": "待匹配",
     })
     at = _new_app()
-    _goto(at, "📬 发票归集")
-    _assert_clean(at, "发票归集（待办动作）")
-    assert at.button(key="collector_task_post")
-    assert at.button(key="collector_task_match")
-    assert at.button(key="collector_task_ignore")
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（待办动作）")
+    body = "\n".join(str(item.value) for item in [*at.markdown, *at.caption, *at.info])
+    assert "没有银行流水" in body and "发票直接入账" in body
+    assert at.button(key="ingest_direct_post")
+    assert at.button(key="ingest_direct_ignore")
 
 
 def test_iit_import_tab_renders() -> None:
@@ -976,3 +979,36 @@ def test_unbacked_booked_banner_and_repair_flow() -> None:
     _assert_clean(at, "票据与流水（确认入账后）")
     assert store.table("income").count() == 1
     assert float(store.table("income").read()[0]["inclusive_amount"]) == 45000.0
+
+
+def test_direct_invoice_posting_from_ingest() -> None:
+    """票据与流水：没有银行流水的未入账发票可直接生成收入台账和凭证。"""
+    from ledger import store
+
+    inv = store.table("invoices").append({
+        "invoice_no": "UIDIRECT45000", "invoice_date": "2026-12-07", "direction": "销项",
+        "seller": "昆明霖尚科技有限公司", "buyer": "湖南省烟草公司郴州市公司",
+        "total_inclusive": 45000.0, "amount_exclusive": 44554.46, "tax_amount": 445.54,
+        "invoice_type": "普票", "status": "待匹配",
+    })
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（直接入账前）")
+    assert at.button(key="ingest_direct_post") is not None
+    at.button(key="ingest_direct_post").click().run()
+    _assert_clean(at, "票据与流水（直接入账后）")
+    assert store.table("invoices").get(inv["id"])["status"] == "已入账"
+    assert store.table("income").count() == 1
+    assert float(store.table("income").read()[0]["inclusive_amount"]) == 45000.0
+    assert store.table("journal_entries").count() >= 1
+
+
+def test_collector_direct_posting_link_to_ingest() -> None:
+    at = _new_app()
+    _goto(at, "📬 发票归集")
+    _assert_clean(at, "发票归集（查重）")
+    at.button(key="collector_goto_posting").click().run()
+    _assert_clean(at, "票据与流水（从发票归集跳转）")
+    body = "\n".join(str(item.value) for item in [*at.markdown, *at.info, *at.caption])
+    assert "没有银行流水" in body
+    assert "你从「发票归集 → 查重核对」过来" in body
