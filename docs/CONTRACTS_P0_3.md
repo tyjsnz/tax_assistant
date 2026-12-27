@@ -14,7 +14,7 @@
 ## 0. 命令
 
 ```bash
-cd /Users/shanengzhi/www/2026/prj/tax
+git clone https://github.com/tyjsnz/tax_assistant.git && cd tax_assistant
 .venv/bin/python -m pytest tests/test_closing.py -q
 .venv/bin/python -m pytest tests/test_archiving.py -q
 .venv/bin/python -m pytest tests/test_ui_smoke.py -q

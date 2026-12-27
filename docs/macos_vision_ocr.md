@@ -39,7 +39,7 @@ error: error opening '.../C/clang/ModuleCache/Swift-*.swiftmodule' for output: O
 **正确编译命令**（缓存与临时目录都放在项目目录内）：
 
 ```bash
-cd /Users/shanengzhi/www/2026/prj/tax
+git clone https://github.com/tyjsnz/tax_assistant.git && cd tax_assistant
 mkdir -p .cache/swift .cache/tmp ocr/bin
 TMPDIR="$PWD/.cache/tmp" swiftc -module-cache-path "$PWD/.cache/swift" -O ocr/vision_ocr.swift -o ocr/bin/macos_ocr
 ```

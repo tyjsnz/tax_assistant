@@ -1,29 +1,50 @@
 # 税小智 · 小规模纳税人自主税务填报系统
 
-> 面向**小规模纳税人**（季度含税流水 ＜ 30 万）的本地化税务助手：自动记账、确定性算税、
-> 一键生成申报表并导出、申报表截图核对、政策知识库、申报日历提醒，全部 AI 能力使用 **DeepSeek**。
->
-> 服务对象示例：XXXX络科技开发有限公司（网络科技 · 小规模纳税人）
+> **开源、本地优先的小规模纳税人「记账 + 算税 + 申报辅助」工具。**
+> 从数电票（XML / OFD / PDF）与银行流水，到台账凭证、工资个税、增值税 / 企业所得税 / 印花税申报表，再到汇算清缴、归档备份，一套本地账套完成。
+> **确定性 Python 引擎算税（Decimal 精确计算），DeepSeek 仅做可选 AI 辅助；数据只存本机。**
+
+**🚀 在线体验（无需安装）**：[tax.flacn.net/app](https://tax.flacn.net/app/)  
+**🌐 官网**：[tax.flacn.net](https://tax.flacn.net) · **📦 GitHub**：[tyjsnz/tax_assistant](https://github.com/tyjsnz/tax_assistant)  
+**📖 文档**：[快速开始](docs/QUICKSTART.md) · [使用指南](docs/USER_GUIDE.md) · [部署](docs/DEPLOYMENT.md) · [架构](docs/ARCHITECTURE.md) · [安全](SECURITY.md) · [路线图](docs/ROADMAP.md) · [常见问题](docs/FAQ.md)
+
+![License](https://img.shields.io/badge/license-Apache--2.0-blue)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![Version](https://img.shields.io/badge/version-1.69.0-informational)
+![Tests](https://img.shields.io/badge/tests-975%20passed-brightgreen)
+![GitHub release](https://img.shields.io/github/v/release/tyjsnz/tax_assistant)
+![GitHub stars](https://img.shields.io/github/stars/tyjsnz/tax_assistant?style=social)
 
 > ⚠️ 本系统为辅助工具，算税与申报结果**仅供参考，以主管税务机关核定为准**。
 > 正式申报请登录电子税务局完成；涉及重大涉税决策建议咨询专业财税机构。
 
-![CI](https://img.shields.io/badge/CI-pytest%20offline-brightgreen)
-![License](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![Version](https://img.shields.io/badge/version-1.69.0-informational)
+**English (short):** An open-source, local-first bookkeeping & tax-filing assistant for small businesses in China: invoice import (XML/OFD/PDF), ledger & vouchers, payroll/IIT, VAT/CIT/stamp-tax worksheets, annual reconciliation, archive & backup, optional DeepSeek AI and MCP. Data stays on your machine.
 
-🌐 **官网**：[tax.flacn.net](https://tax.flacn.net)（含在线演示与下载）  
-⌨ **GitHub**：[tyjsnz/tax_assistant](https://github.com/tyjsnz/tax_assistant)  
-📖 **文档**：[快速开始](docs/QUICKSTART.md) · [使用指南](docs/USER_GUIDE.md) ·
-[部署](docs/DEPLOYMENT.md) · [架构](docs/ARCHITECTURE.md) · [安全](SECURITY.md) ·
-[路线图](docs/ROADMAP.md) · [常见问题](docs/FAQ.md)
+**关键词：** 小规模纳税人 · 代理记账 · 报税软件 · 增值税 · 企业所得税 · 个人所得税 · 数电票 · OFD · 电子税务局 · 财务软件 · 本地优先 · 开源 · DeepSeek · MCP
+
+> 如果这个项目对你有帮助，欢迎 ⭐ **Star / Watch** 获取更新；遇到问题请开 Issue，使用经验欢迎到 Discussions 分享。
+
+---
+
+## 一分钟了解
+
+- ✅ **小规模纳税人全流程**：发票/流水 → 台账与凭证 → 算税 → 申报表 → 汇算清缴 → 归档备份。
+- ✅ **真发票能导入**：数电票 XML、税务 OFD（CustomData/CustomTag）、PDF、手动录入；支持红冲负数发票与免税 `***`。
+- ✅ **算税可复核**：增值税及附加、企业所得税预缴/汇算、个税累计预扣/年度汇算、研发加计、印花税；每项有公式与政策依据。
+- ✅ **本地优先**：账套是本地 CSV + 凭证，数据不出本机；AI 默认关闭上下文共享，DeepSeek 无 Key 时自动离线规则模式。
+- ✅ **对小白友好**：每页有引导与风险提示；不确定的税务口径会阻断或提示，不硬算、不冒充申报。
+- ✅ **可扩展**：只读 MCP Server、AI 代办、政策知识库、截图核对、账套交接包、多公司/多地区。
+
+> 适合：自己报税的小规模企业主、个体/小微财税初学者、代账会计的辅助工具、想了解中国小规模报税流程的开发者。  
+> 不适合：一般纳税人复杂申报、需要自动登录电子税务局/自动缴款的场景；本系统不自动申报、不自动缴款、不替代会计/审计/税务机关。
 
 ---
 
 ## 目录
 
+- [一分钟了解](#一分钟了解)
 - [界面预览](#界面预览)
+- [更多功能亮点](#更多功能亮点)
 - [1. 功能总览](#1-功能总览)
 - [2. 快速开始](#2-快速开始)
 - [3. DeepSeek API Key 配置](#3-deepseek-api-key-配置)
@@ -40,21 +61,6 @@
 
 ## 界面预览
 
-| 🚀 新手引导 | 5 步从零配置：公司信息 → 税务基础 → 第一笔账 → 第一次申报 → 完成；含 AI 无需 Key 提示 | 引导页 + 本地进度文件 |
-| 📥 综合所得申报表导入 | 识别扣缴端多行表头/脱敏身份证，逐人确认后建员工档案，可同步生成工资表草稿 | 本地 Excel/CSV 解析，不联网 |
-| 🔌 MCP Server（可选） | 只读查询账套、日历、申报进度、测算和政策，供 DeepSeek Harness / Claude Desktop 等 MCP 客户端使用 | 只读、不申报 |
-| 📝 申报草稿中心 | 按月/季检查草稿、数据完整性和待确认事项；可从上月准备工资草稿 | 只准备草稿，不自动申报 |
-| 🗂️ 资料中心 | 导出文件按“公司/年/月/类别”归档，支持按年月检索、索引与取用 | 导出索引 + 历史资料 |
-| 🪪 身份证本地保存 | 员工完整身份证保存在本机账套，工资表显示、扣缴端模板自动带出 | 仅本地，不上传 |
-| 💾 统一导出 | 所有生成/导出的 Excel、PDF、CSV、ICS、Markdown 在桌面版统一保存到桌面，网页版浏览器下载 | 桌面/网页双模式 |
-| 📤 扣缴端模板导出 | 以税务局空白模板为底稿导出 `正常工资薪金所得.xls`，可直接在扣缴端导入 | 需临时填写完整证件号码 |
-| 📥 工资空白项填充 | 已生成 0 草稿时，一键用上月数据填 0 项，不覆盖已填金额、不改累计数 | 最近一期工资底稿 |
-| 📅 工资跨月带出 | 生成新月份工资表时自动带出上月收入/社保/公积金/专项附加，累计数归零待重算 | 上月工资底稿 |
-| 🔍 发票查重核对 | 按发票号码/代码识别重复，交叉核对收入/费用台账，判断之前是否已入账 | 发票池 + 台账本地核对 |
-| 💰 应收应付登记 | 赊销/赊购直接入账后生成应收/应付，收款/付款登记自动冲销并生成凭证 | 未收/未付默认，闭环 |
-| 🧾 待入账任务 | 未入账/重复/冲突发票转待办；可持久忽略、直接生成凭证、自动匹配银行流水 | 查重 + 台账 + 凭证联动 |
-| 🆘 资料找回 | 5 步找回申报/发票/个税/社保/流水；找回后检查数据完整性，补录历史申报并继续申报 | 本地清单 + 官方入口 + 进度保存 + 完整性检查 |
-| 🗓️ 报税日历 | 按月/季/年列出必申报事项、截止日、剩余天数和 3 步操作说明；支持 .ics 导出 + 手机扫码导入 + **按公司实际税种/员工/社保个性化过滤** | 申报日历引擎 + 确定性日期计算 |
 | 🏠 首页驾驶舱 | 🧮 算税工作台 |
 |---|---|
 | ![首页驾驶舱](docs/screenshots/01_dashboard.png) | ![算税工作台](docs/screenshots/03_calculator.png) |
@@ -101,6 +107,28 @@
 ![政策依据与适用税率](docs/screenshots/09_policy_basis.png)
 
 > 截图由 Playwright 驱动真实服务自动生成，数据为内置示例数据（可在「设置」中清空）。
+
+---
+
+## 更多功能亮点
+
+| 功能 | 说明 | 实现方式 |
+|---|---|---|
+| 🚀 新手引导 | 5 步从零配置：公司信息 → 税务基础 → 第一笔账 → 第一次申报 → 完成；含 AI 无需 Key 提示 | 引导页 + 本地进度文件 |
+| 📥 综合所得申报表导入 | 识别扣缴端多行表头/脱敏身份证，逐人确认后建员工档案，可同步生成工资表草稿 | 本地 Excel/CSV 解析，不联网 |
+| 🔌 MCP Server（可选） | 只读查询账套、日历、申报进度、测算和政策，供 DeepSeek Harness / Claude Desktop 等 MCP 客户端使用 | 只读、不申报 |
+| 📝 申报草稿中心 | 按月/季检查草稿、数据完整性和待确认事项；可从上月准备工资草稿 | 只准备草稿，不自动申报 |
+| 🗂️ 资料中心 | 导出文件按“公司/年/月/类别”归档，支持按年月检索、索引与取用 | 导出索引 + 历史资料 |
+| 🪪 身份证本地保存 | 员工完整身份证保存在本机账套，工资表显示、扣缴端模板自动带出 | 仅本地，不上传 |
+| 💾 统一导出 | 所有生成/导出的 Excel、PDF、CSV、ICS、Markdown 在桌面版统一保存到桌面，网页版浏览器下载 | 桌面/网页双模式 |
+| 📤 扣缴端模板导出 | 以税务局空白模板为底稿导出 `正常工资薪金所得.xls`，可直接在扣缴端导入 | 需临时填写完整证件号码 |
+| 📥 工资空白项填充 | 已生成 0 草稿时，一键用上月数据填 0 项，不覆盖已填金额、不改累计数 | 最近一期工资底稿 |
+| 📅 工资跨月带出 | 生成新月份工资表时自动带出上月收入/社保/公积金/专项附加，累计数归零待重算 | 上月工资底稿 |
+| 🔍 发票查重核对 | 按发票号码/代码识别重复，交叉核对收入/费用台账，判断之前是否已入账 | 发票池 + 台账本地核对 |
+| 💰 应收应付登记 | 赊销/赊购直接入账后生成应收/应付，收款/付款登记自动冲销并生成凭证 | 未收/未付默认，闭环 |
+| 🧾 待入账任务 | 未入账/重复/冲突发票转待办；可持久忽略、直接生成凭证、自动匹配银行流水 | 查重 + 台账 + 凭证联动 |
+| 🆘 资料找回 | 5 步找回申报/发票/个税/社保/流水；找回后检查数据完整性，补录历史申报并继续申报 | 本地清单 + 官方入口 + 进度保存 + 完整性检查 |
+| 🗓️ 报税日历 | 按月/季/年列出必申报事项、截止日、剩余天数和 3 步操作说明；支持 .ics 导出 + 手机扫码导入 + **按公司实际税种/员工/社保个性化过滤** | 申报日历引擎 + 确定性日期计算 |
 
 ---
 
@@ -152,7 +180,8 @@
 ### 2.2 安装与启动
 
 ```bash
-cd /Users/shanengzhi/www/2026/prj/tax
+git clone https://github.com/tyjsnz/tax_assistant.git
+cd tax_assistant
 
 # 1) 创建并激活虚拟环境
 python3 -m venv .venv
@@ -284,7 +313,7 @@ tax/
 ├── CHANGELOG.md               # 版本记录
 ├── SECURITY.md                # 安全与合规说明
 ├── scripts/seed_demo.py       # 演示账套生成脚本（虚构数据）
-├── site/                       # 官网/宣传页（index.html + 脱敏截图 + 下载）
+├── site/                       # 官网/宣传页（index.html + 脱敏截图 + 在线体验）
 ├── start.sh / start.bat        # 一键启动脚本（macOS/Linux / Windows）
 ├── LICENSE                    # Apache-2.0
 ├── Dockerfile                 # 一键部署（容器内数据挂载 /app/data）
@@ -662,6 +691,16 @@ data/
 
 ---
 
+## 参与与获取更新
+
+- ⭐ **Star / Watch**：如果这个项目对你有帮助，Star 是最好的支持；Watch 可以收到新版本通知。
+- 🐛 **Issue**：遇到 bug、导入失败或算税口径疑问，请附上脱敏后的报错信息/示例文件（不要上传真实发票、身份证或客户数据）。
+- 💬 **Discussions**：使用经验、部署问题、功能建议欢迎讨论。
+- 🌐 **在线体验**：<https://tax.flacn.net/app/>；**官网**：<https://tax.flacn.net>。
+- 📦 **版本记录**：见 [CHANGELOG.md](CHANGELOG.md) 与 [GitHub Releases](https://github.com/tyjsnz/tax_assistant/releases)。
+
+---
+
 ## 免责声明
 
 1. 本系统为辅助工具，所有计算结果**仅供参考**；
@@ -672,4 +711,4 @@ data/
 
 ---
 
-*版本 1.69.0 · 最后更新：2026 年 11 月 · 维护者：snz <274043505@qq.com>*
+*版本 1.69.0 · 最后更新：2026 年 12 月 · 维护者：snz <274043505@qq.com>*

@@ -11,7 +11,7 @@
 ## 0. 运行命令
 
 ```bash
-cd /Users/shanengzhi/www/2026/prj/tax
+git clone https://github.com/tyjsnz/tax_assistant.git && cd tax_assistant
 .venv/bin/python -m pytest tests/ -q          # 全部测试
 .venv/bin/python -m pytest tests/test_ledger.py -q
 .venv/bin/streamlit run ui/streamlit_app.py --server.port 8502 --server.headless true
