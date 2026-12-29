@@ -831,7 +831,9 @@ def test_business_analysis_page_renders() -> None:
     assert at.button(key="analysis_export")
     captions = "\n".join(str(item.value) for item in at.caption)
     assert "收入 = 不含税收入" in captions and "费用 = 含税金额" in captions
-    assert "看全年请把「分析期间」切到「本年」" in captions
+    assert at.selectbox(key="analysis_range").value == "本年", "经营分析默认应显示全年"
+    metric_labels = "\n".join(str(item.label) for item in at.metric)
+    assert "不含税收入（本年）" in metric_labels and "费用合计（本年）" in metric_labels
 
 
 def test_iit_annual_tab_renders() -> None:

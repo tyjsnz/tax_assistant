@@ -192,8 +192,20 @@ def render() -> None:
         "给收入/费用打上「项目标签」后，这里才能按项目算利润；未打标签的公共费用不参与项目分摊。"
     )
     _show_flash()
-    range_key = st.selectbox("分析期间", list(analysis.RANGES), index=1, key="analysis_range")
+    range_key = st.selectbox(
+        "分析期间",
+        list(analysis.RANGES),
+        index=2,
+        key="analysis_range",
+        help="默认「本年」（1/1—12/31，全年）；需要时再切换到「本季度」或「本月」。",
+    )
     data = analysis.build_analysis(range_key)
+    st.markdown(f"#### 📅 当前分析期间：**{range_key}**（{data['start']} 至 {data['end']}）")
+    if range_key != "本年":
+        st.info(
+            f"当前显示的是「{range_key}」数据，**不是全年**；看全年请把上方「分析期间」切到「本年」。",
+            icon="📅",
+        )
     _render_income_tax_fix(data)
     if data["untagged"]["total"]:
         _render_untagged_helper(data)
@@ -208,16 +220,16 @@ def render() -> None:
             )
     ui.metric_row(
         [
-            {"label": "不含税收入", "value": f"¥{data['revenue']:,.2f}"},
-            {"label": "费用合计", "value": f"¥{data['expense']:,.2f}"},
-            {"label": "经营利润（估算）", "value": f"¥{data['profit']:,.2f}"},
-            {"label": "现金净流入", "value": f"¥{data['cash']['net']:,.2f}"},
+            {"label": f"不含税收入（{range_key}）", "value": f"¥{data['revenue']:,.2f}"},
+            {"label": f"费用合计（{range_key}）", "value": f"¥{data['expense']:,.2f}"},
+            {"label": f"经营利润（{range_key}，估算）", "value": f"¥{data['profit']:,.2f}"},
+            {"label": f"现金净流入（{range_key}）", "value": f"¥{data['cash']['net']:,.2f}"},
         ],
         columns=4,
     )
     st.caption(
         f"当前期间：{data['start']} 至 {data['end']}（{range_key}，按完整自然期间汇总）；"
-        "**看全年请把「分析期间」切到「本年」**（默认是「本季度」）。"
+        "默认「本年」；本月/本季度只统计对应期间，不能和全年发票/工资直接对比。"
         "月末工资（如 12-31）在期间内生成并同步后即计入，不必等到当天。"
     )
     st.caption(
