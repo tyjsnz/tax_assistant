@@ -311,11 +311,16 @@ def invoice_counterparty(invoice: dict[str, Any]) -> str:
 
 
 def _invoice_dedup_key(record: dict[str, Any]) -> str:
-    """发票去重键：号码 + 开票日期；无号码时用销售方+金额+日期哈希。"""
+    """发票严格去重键。
+
+    * 有发票号码：**只按票号严格去重**（不再加入开票日期/发票代码/金额）；
+      同一票号即使日期、金额、代码被改过也不能重复导入；
+    * 无发票号码：才回退到销售方+金额+日期哈希。
+    """
     invoice_no = clean_text(record.get("invoice_no"))
     invoice_date = clean_text(record.get("invoice_date"))
     if invoice_no:
-        return f"NO|{invoice_no}|{invoice_date}"
+        return f"NO|{invoice_no}"
     return "HASH|" + content_hash(
         record.get("seller"),
         record.get("total_inclusive"),
@@ -857,11 +862,15 @@ def _wrap_single(result: dict[str, Any], fmt: str) -> dict[str, Any]:
 
 
 def parse_invoice_bytes(data: bytes, filename: str) -> dict[str, Any]:
-    """按文件名扩展名解析发票 bytes（XML / OFD / PDF，无法判断时嗅探）。"""
+    """按文件名扩展名解析发票 bytes（XML / OFD / PDF / 电子税务局导出 XLSX，无法判断时嗅探）。"""
     if not isinstance(data, (bytes, bytearray)):
         raise ValueError("parse_invoice_bytes 的 data 必须是 bytes")
     data = bytes(data)
     suffix = Path(str(filename or "")).suffix.lower().lstrip(".")
+    if suffix in ("xlsx", "xlsm"):
+        from ingest.invoice_excel import parse_invoice_excel
+
+        return parse_invoice_excel(data, filename)
     fmt = {"xml": "XML", "ofd": "OFD", "pdf": "PDF"}.get(suffix)
     if fmt is None:
         fmt = _sniff_envelope(data)
@@ -876,7 +885,7 @@ def parse_invoice_bytes(data: bytes, filename: str) -> dict[str, Any]:
         "format": "UNKNOWN",
         "invoices": [],
         "text": "",
-        "errors": [f"不支持的文件类型：{filename}；仅支持 XML / OFD / PDF 发票文件。"],
+        "errors": [f"不支持的文件类型：{filename}；仅支持 XML / OFD / PDF / 电子税务局全量发票导出 XLSX。"],
     }
 
 

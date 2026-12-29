@@ -15,7 +15,8 @@ from ui.components import nav, theme, ui
 
 def _render_folder() -> None:
     st.caption(
-        "把电子税务局导出的 PDF/OFD/XML 发票放进一个文件夹，系统扫描后自动解析、去重、入发票池，并可自动生成匹配建议。"
+        "把电子税务局导出的 PDF/OFD/XML 发票，或「全量发票查询」导出的 XLSX 放进一个文件夹，"
+        "系统扫描后自动解析、按票号严格去重、入发票池，并可自动生成匹配建议。"
     )
     settings = collector.load_settings()
     folder = st.text_input(
@@ -47,14 +48,19 @@ def _render_folder() -> None:
         if st.button("📥 立即扫描并导入", key="collector_folder_scan", type="primary", width="stretch"):
             try:
                 result = collector.collect_folder(folder, auto_match=auto_match)
-                st.success(f"扫描 {result['scanned']} 个文件，导入 {result['imported']} 张，跳过 {result['skipped']} 个。")
+                skipped_records = int(result.get("skipped_records") or 0)
+                st.success(
+                    f"扫描 {result['scanned']} 个文件，导入 {result['imported']} 张，跳过 {result['skipped']} 个文件"
+                    + (f"（其中重复/已存在票号 {skipped_records} 张，已严格跳过）" if skipped_records else "。")
+                )
                 for error in result.get("errors") or []:
                     st.warning(error)
             except Exception as exc:  # noqa: BLE001
                 st.error(f"扫描失败：{exc}")
     st.info(
         "电子税务局导出路径（各省略有差异）：我要办税 → 发票业务 → 全量发票查询 / 税务数字账户 → "
-        "选择取得发票 → 按期间查询 → 导出 PDF/OFD/XML。把导出目录填到上面即可。",
+        "选择取得发票 → 按期间查询 → 导出 PDF/OFD/XML/XLSX。把导出目录填到上面即可；"
+        "XLSX 会按票号与系统内发票严格比对，重复票号不会再导入。",
         icon="🧭",
     )
 

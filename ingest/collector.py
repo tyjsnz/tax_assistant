@@ -1,6 +1,6 @@
 """发票自动归集（v1.25）：本地文件夹 + 专用邮箱 IMAP。
 
-* 本地文件夹：扫描企业从电子税务局导出的 PDF/OFD/XML 发票；
+* 本地文件夹：扫描企业从电子税务局导出的 PDF/OFD/XML 发票，或全量发票查询导出的 XLSX；
 * 邮箱：IMAP 只读拉取附件（PDF/OFD/XML），不删除邮件、不标记已读；
 * 自动按文件哈希去重，解析后写入发票池，并可自动生成匹配建议；
 * 邮箱授权码只保存在本机数据目录（600 权限），不上传。
@@ -25,7 +25,7 @@ from ledger.audit import log_user_action
 
 SETTINGS_PATH = Path(config.DATA_ROOT) / "invoice_collector.json"
 LOG_TABLE = "collection_log"
-ALLOWED_EXTENSIONS = {".pdf", ".ofd", ".xml"}
+ALLOWED_EXTENSIONS = {".pdf", ".ofd", ".xml", ".xlsx"}
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 INBOX_DIR = lambda: Path(config.UPLOAD_DIR) / "invoice_inbox"
 
@@ -84,7 +84,11 @@ def _hash_bytes(data: bytes) -> str:
 
 
 def _already_collected(file_hash: str) -> bool:
-    return any(str(row.get("file_hash") or "") == file_hash for row in store.table(LOG_TABLE).read())
+    # 只跳过曾经成功/跳过（已入库或重复）的文件；失败记录允许修复后重新扫描重试。
+    return any(
+        str(row.get("file_hash") or "") == file_hash and str(row.get("status") or "") != "失败"
+        for row in store.table(LOG_TABLE).read()
+    )
 
 
 def _log(kind: str, source: str, file_name: str, file_hash: str, imported: int, skipped: int, status: str, message: str = "") -> dict[str, Any]:
@@ -103,7 +107,7 @@ def collect_folder(folder: str | None = None, *, auto_match: bool = True) -> dic
     root = Path(str(folder or load_settings().get("folder_path") or "")).expanduser()
     if not str(root) or not root.exists() or not root.is_dir():
         raise ValueError("请先在设置中填写有效的发票文件夹路径。")
-    result = {"scanned": 0, "imported": 0, "skipped": 0, "errors": [], "files": []}
+    result = {"scanned": 0, "imported": 0, "skipped": 0, "skipped_records": 0, "errors": [], "files": []}
     for path in sorted(root.rglob("*")):
         if not path.is_file() or path.suffix.lower() not in ALLOWED_EXTENSIONS:
             continue
@@ -121,6 +125,7 @@ def collect_folder(folder: str | None = None, *, auto_match: bool = True) -> dic
             imported = import_invoice_files([path], auto_match=auto_match)
             saved = int(imported.get("saved") or 0)
             result["imported"] += saved
+            result["skipped_records"] += int(imported.get("skipped") or 0)
             if saved == 0:
                 result["skipped"] += 1
             _log("folder", str(root), path.name, digest, saved, int(imported.get("skipped") or 0),

@@ -1,7 +1,8 @@
 """导入编排：多文件批量导入、手动录入发票、票据/流水池汇总与清空。
 
 文件来源统一支持 ``[(filename, bytes)]`` 与 Streamlit 上传对象（``.name`` + ``.getvalue()``），
-按扩展名分发：``xml/ofd/pdf`` → 发票解析；``csv/xlsx`` → 银行流水解析。
+按扩展名/内容分发：``xml/ofd/pdf`` 与电子税务局全量发票导出 ``xlsx`` → 发票解析；
+``csv/xlsx`` → 银行流水解析（xlsx 会先识别是否为发票导出）。
 """
 
 from __future__ import annotations
@@ -164,12 +165,20 @@ def import_files(files: Any, *, auto_match: bool = True) -> dict[str, Any]:
     errors: list[dict[str, str]] = []
     for name, data in entries:
         extension = _extension(name)
-        if extension in _INVOICE_EXTENSIONS:
+        is_invoice_xlsx = False
+        if extension in ("xlsx", "xlsm"):
+            try:
+                from ingest.invoice_excel import is_invoice_export_xlsx
+
+                is_invoice_xlsx = is_invoice_export_xlsx(data)
+            except Exception:  # noqa: BLE001
+                is_invoice_xlsx = False
+        if extension in _INVOICE_EXTENSIONS or is_invoice_xlsx:
             invoice_files.append((name, data))
         elif extension in _BANK_EXTENSIONS:
             bank_files.append((name, data))
         else:
-            errors.append({"file": name, "error": f"不支持的文件类型：{name}（仅支持 xml/ofd/pdf/csv/xlsx）"})
+            errors.append({"file": name, "error": f"不支持的文件类型：{name}（支持 xml/ofd/pdf/电子税务局发票 xlsx/csv/xlsx 流水）"})
 
     invoice_result = import_invoice_files(invoice_files) if invoice_files else _empty_result()
     bank_result = import_bank_files(bank_files) if bank_files else _empty_result()

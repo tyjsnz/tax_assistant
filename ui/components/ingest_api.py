@@ -22,7 +22,7 @@ from ledger import models
 from ui.components import runtime
 
 #: 支持的扩展名
-INVOICE_EXTENSIONS: tuple[str, ...] = (".xml", ".ofd", ".pdf")
+INVOICE_EXTENSIONS: tuple[str, ...] = (".xml", ".ofd", ".pdf", ".xlsx")
 BANK_EXTENSIONS: tuple[str, ...] = (".csv", ".xlsx", ".xls")
 
 #: 池表名映射（UI 语义 → ledger 表名）

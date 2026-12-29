@@ -1,7 +1,7 @@
 """📥 票据与流水：电子发票 / 银行流水导入 → 池管理 → 自动匹配 → 确认入账。
 
 页面职责（不实现解析 / 匹配算法，全部调用 ``ingest.*`` 后端）：
-1. 上传发票（XML/OFD/PDF，多文件）与手动录入，结果入库到发票池；
+1. 上传发票（XML/OFD/PDF/电子税务局全量发票导出 XLSX，多文件）与手动录入，结果入库到发票池；
 2. 银行流水：批量上传 CSV/XLSX，或手动录入单笔流水；
 3. 示例数据统一在「设置 → 数据管理」加载，本页不放示例入口；
 4. 自动匹配建议表（确定性评分），勾选后批量确认入账 / 忽略，并展示台账记录与凭证号；
@@ -206,7 +206,7 @@ def _render_import_result(result: dict, *, kind: str) -> None:
                         "方向": record.get("direction"),
                         "类型" if kind == "invoice" else "摘要":
                             record.get("invoice_type") if kind == "invoice" else record.get("summary"),
-                        "对方": (record.get("seller") or "") if kind == "invoice" else record.get("counterparty"),
+                        "对方": (invoice_counterparty(record) or record.get("seller") or "") if kind == "invoice" else record.get("counterparty"),
                         "金额": F.fmt_money(
                             record.get("total_inclusive") if kind == "invoice" else record.get("amount")
                         ),
@@ -244,13 +244,18 @@ def _import_invoices(uploaded: list[Any]) -> None:
         with st.spinner("正在解析发票文件…"):
             result = IA.import_invoice_files(uploaded, auto_match=False)
     except Exception as exc:  # noqa: BLE001
-        ui.failure("发票解析入库失败，请检查文件格式（XML/OFD/PDF）。", exc)
+        ui.failure("发票解析入库失败，请检查文件格式（XML/OFD/PDF/电子税务局导出 XLSX）。", exc)
         return
     st.session_state[STATE_INVOICE_RESULT] = result
     cache.clear()
     saved = result.get("saved")
     saved_count = len(saved) if isinstance(saved, (list, tuple)) else int(saved or 0)
-    _flash(f"发票解析完成：入库 {saved_count} 张；可点击「🔎 自动匹配」生成匹配建议。")
+    skipped_count = len(result.get("skipped_details") or []) or int(result.get("skipped") or 0)
+    message = f"发票解析完成：入库 {saved_count} 张"
+    if skipped_count:
+        message += f"；跳过重复/已存在 {skipped_count} 张（按票号严格去重，不会重复导入）"
+    message += "；可点击「🔎 自动匹配」生成匹配建议。"
+    _flash(message)
     st.rerun()
 
 
@@ -317,15 +322,20 @@ def _manual_invoice_form() -> None:
 def _render_invoice_upload() -> None:
     ui.section(
         "🧾 上传发票",
-        "支持数电票 XML / OFD / PDF，多文件一次导入；解析后进入发票池，状态为「待匹配」。",
+        "支持数电票 XML / OFD / PDF，也支持电子税务局「全量发票查询」导出的 XLSX，多文件一次导入；"
+        "解析后进入发票池，状态为「待匹配」。重复票号严格跳过，不会重复导入。",
     )
     uploaded = st.file_uploader(
-        "上传发票文件（可多选）",
-        type=["xml", "ofd", "pdf"],
+        "上传发票文件（可多选：XML / OFD / PDF / 电子税务局导出 XLSX）",
+        type=["xml", "ofd", "pdf", "xlsx"],
         accept_multiple_files=True,
         key="ingest_invoice_upload",
         label_visibility="collapsed",
-        help="数电票 XML 识别最准确；PDF 需要本地可提取文本，图片型 PDF 建议手动录入。",
+        help=(
+            "数电票 XML 识别最准确；PDF 需要本地可提取文本；"
+            "电子税务局「全量发票查询 → 导出」的 XLSX 请直接上传（支持发票基础信息/信息汇总表）。"
+            "图片型 PDF 建议手动录入。"
+        ),
     )
     cols = st.columns([2, 2, 4])
     with cols[0]:
