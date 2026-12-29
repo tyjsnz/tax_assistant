@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import calendar
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -22,15 +23,24 @@ UNTAGGED = "未分类"
 
 
 def range_bounds(key: str, today: date | None = None) -> tuple[str, str]:
+    """返回所选分析期间的完整边界（按自然月/季/年，不只到“今天”）。
+
+    这样在月末前生成并同步的当月工资（通常日期为月末，如 12-31）也会计入
+    「本年 / 本季度 / 本月」，不会出现“工资已同步但经营分析看不到”的假差异。
+    """
     today = today or date.today()
     if key == "本月":
         start = today.replace(day=1)
+        end = date(today.year, today.month, calendar.monthrange(today.year, today.month)[1])
     elif key == "本年":
         start = date(today.year, 1, 1)
+        end = date(today.year, 12, 31)
     else:
         month = (today.month - 1) // 3 * 3 + 1
         start = date(today.year, month, 1)
-    return start.isoformat(), today.isoformat()
+        end_month = month + 2
+        end = date(today.year, end_month, calendar.monthrange(today.year, end_month)[1])
+    return start.isoformat(), end.isoformat()
 
 
 def _sum(rows: list[dict[str, Any]], field: str) -> float:
@@ -133,6 +143,7 @@ def build_analysis(range_key: str = "本季度", today: date | None = None) -> d
             "收入按不含税收入；费用按含税金额（小规模纳税人进项税不能抵扣，按价税合计计入成本）；不要用含税开票收入直接减费用。",
             "工资费用需先在「员工与工资」生成工资表、确认工资凭证并同步费用台账（或补同步）后才计入；未同步的月份不会自动出现。",
             "经营分析默认期间是「本季度」；看全年请把分析期间切到「本年」。",
+            "分析期间按完整自然月/季/年计算：12 月 31 日的工资/凭证在 12 月内生成并同步后，经营分析就会计入，不需要等到 12 月 31 日当天。",
             "经营分析为管理口径，不用于纳税申报；申报口径以财务报表/申报表为准。",
         ],
         "disclaimer": config.DISCLAIMER,

@@ -41,3 +41,22 @@ def test_untagged_rows_include_ids_for_inline_tagging():
     assert data["untagged_rows"]["income"][0]["id"] == income["id"]
     assert data["untagged_rows"]["expense"][0]["id"] == expense["id"]
     assert data["untagged_rows"]["income"][0]["amount"] == pytest.approx(10000.0)
+
+
+def test_period_includes_month_end_accrual_before_month_end():
+    """12-29 看本年/本季度/本月：已生成的 12-31 工资应计入，不被“截止今天”排除。"""
+    from datetime import date
+    from ledger import expense_ledger, income_ledger
+
+    today = date(2026, 12, 29)
+    income_ledger.add_income("2026-12-29", "客户D", 10100, exclusive_amount=10000, vat_amount=100)
+    expense_ledger.add_expense("2026-12-31", "工资（2026-12）", 47760, category="工资")
+    for key in ("本月", "本季度", "本年"):
+        data = analysis.build_analysis(key, today=today)
+        assert data["end"] in ("2026-12-31",), (key, data["start"], data["end"])
+        assert data["expense"] == 47760
+        assert data["revenue"] == 10000
+        assert data["profit"] == -37760
+    # 次年 1 月的记录不能进入本年的完整期间
+    income_ledger.add_income("2027-01-01", "客户E", 1010, exclusive_amount=1000, vat_amount=10)
+    assert analysis.build_analysis("本年", today=today)["revenue"] == 10000
