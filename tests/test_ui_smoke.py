@@ -1136,3 +1136,46 @@ def test_payroll_post_confirm_sync_button() -> None:
     assert rows[0]["category"] == "工资"
     assert float(rows[0]["amount"]) == pytest.approx(9000.0)
     assert "工资表同步:" in rows[0]["note"]
+
+
+def test_collector_folder_path_isolated_per_company_ui() -> None:
+    """切换公司：发票文件夹输入框应加载各自公司的设置，不把 A 公司路径带到 B 公司。"""
+    import workspace
+    from ingest import collector
+    from ledger import store
+
+    workspace.ensure_default()
+    first_id = workspace.active_company_id()
+    second = workspace.add_company(
+        {"name": "发票归集隔离测试公司", "short_name": "归集B", "region_id": "yunnan-county-town"},
+        activate_new=False,
+    )
+    second_id = str(second["id"])
+    folder_a = "/tmp/collector-folder-A"
+    folder_b = "/tmp/collector-folder-B"
+
+    at = _new_app()
+    _goto(at, "📬 发票归集")
+    _assert_clean(at, "发票归集（公司A）")
+    at.text_input(key="collector_folder_path").set_value(folder_a).run()
+    at.button(key="collector_folder_save").click().run()
+    _assert_clean(at, "发票归集（保存公司A路径）")
+    assert collector.load_settings()["folder_path"] == folder_a
+
+    at.selectbox(key="company_switch").set_value(second_id).run()
+    _assert_clean(at, "切换公司B后的发票归集")
+    assert workspace.active_company_id() == second_id
+    assert at.text_input(key="collector_folder_path").value == "", "公司B不应带出公司A的文件夹路径"
+    at.text_input(key="collector_folder_path").set_value(folder_b).run()
+    at.button(key="collector_folder_save").click().run()
+    _assert_clean(at, "发票归集（保存公司B路径）")
+    assert collector.load_settings()["folder_path"] == folder_b
+
+    at.selectbox(key="company_switch").set_value(first_id).run()
+    _assert_clean(at, "切回公司A后的发票归集")
+    assert workspace.active_company_id() == first_id
+    assert at.text_input(key="collector_folder_path").value == folder_a
+    assert collector.load_settings()["folder_path"] == folder_a
+    # 公司B的设置没有被公司A覆盖
+    workspace.activate(second_id)
+    assert collector.load_settings()["folder_path"] == folder_b

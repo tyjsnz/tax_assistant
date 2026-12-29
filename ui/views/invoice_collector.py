@@ -14,9 +14,17 @@ from ui.components import nav, theme, ui
 
 
 def _render_folder() -> None:
+    company = config.get_company() or {}
     st.caption(
         "把电子税务局导出的 PDF/OFD/XML 发票，或「全量发票查询」导出的 XLSX 放进一个文件夹，"
         "系统扫描后自动解析、按票号严格去重、入发票池，并可自动生成匹配建议。"
+    )
+    st.info(
+        f"**当前公司：{company.get('name') or '未选择'}**。"
+        "发票文件夹、邮箱、自动扫描设置现在**每家公司独立保存、互不共用**；"
+        "扫描结果只进入当前公司的发票池，不会按文件名/内容自动分配到其他公司。"
+        "换公司后请切换侧边栏「当前公司」，本页会自动加载那家公司的设置。",
+        icon="🏢",
     )
     settings = collector.load_settings()
     folder = st.text_input(
@@ -26,6 +34,14 @@ def _render_folder() -> None:
         placeholder="例如：/Users/你的名字/Documents/发票导出",
         help="需要先把电子税务局「全量发票查询」导出的文件放到这个文件夹",
     )
+    legacy = collector.legacy_settings()
+    if not str(settings.get("folder_path") or "").strip() and str(legacy.get("folder_path") or "").strip():
+        st.warning(
+            f"检测到旧版全局文件夹设置：`{legacy.get('folder_path')}`。"
+            "旧版是所有公司共用的，可能不属于当前公司；v1.69.2 起不再自动套用，"
+            "请在下方为当前公司重新选择/确认文件夹后点「保存文件夹设置」。",
+            icon="⚠️",
+        )
     auto_match = st.checkbox("导入后自动生成匹配建议", value=bool(settings.get("auto_match", True)), key="collector_folder_auto_match")
     auto_cols = st.columns(3)
     with auto_cols[0]:
@@ -69,6 +85,8 @@ def _render_email() -> None:
     st.caption(
         "用专用收票邮箱自动拉取附件：只读 IMAP、不删除邮件、不标记已读；需要邮箱服务商开启 IMAP 并使用「授权码」。"
     )
+    company = config.get_company() or {}
+    st.caption(f"当前公司：{company.get('name') or '未选择'} · 邮箱/授权码设置按公司独立保存。")
     settings = collector.load_settings()
     cols = st.columns(3)
     with cols[0]:
@@ -470,8 +488,28 @@ def _render_reconcile() -> None:
         nav.goto(nav.PAGE_INGEST)
 
 
+_COLLECTOR_WIDGET_KEYS = (
+    "collector_folder_path", "collector_folder_auto_match", "collector_auto_scan",
+    "collector_auto_email", "collector_auto_interval",
+    "collector_email_host", "collector_email_port", "collector_email_user",
+    "collector_email_password", "collector_email_mailbox", "collector_email_days",
+    "collector_email_auto_match",
+)
+
+
+def _reset_widgets_on_company_change() -> None:
+    """切换公司时清掉上一家公司的组件状态，避免把旧文件夹/邮箱设置带到新公司。"""
+    company = config.get_company() or {}
+    cid = str(company.get("id") or company.get("name") or "")
+    if st.session_state.get("_collector_widget_company") != cid:
+        for key in _COLLECTOR_WIDGET_KEYS:
+            st.session_state.pop(key, None)
+        st.session_state["_collector_widget_company"] = cid
+
+
 def render() -> None:
     """渲染发票归集页。"""
+    _reset_widgets_on_company_change()
     ui.page_header(
         "发票归集",
         "把电子税务局导出的发票，或专用邮箱收到的发票附件，自动解析、去重、入发票池并生成匹配建议。",

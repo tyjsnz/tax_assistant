@@ -23,11 +23,29 @@ import config
 from ledger import store
 from ledger.audit import log_user_action
 
+#: 旧版全局设置（所有公司共用；v1.69.2 起不再读取/写入，仅用于提示迁移）
 SETTINGS_PATH = Path(config.DATA_ROOT) / "invoice_collector.json"
 LOG_TABLE = "collection_log"
 ALLOWED_EXTENSIONS = {".pdf", ".ofd", ".xml", ".xlsx"}
 MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 INBOX_DIR = lambda: Path(config.UPLOAD_DIR) / "invoice_inbox"
+
+
+def settings_path() -> Path:
+    """当前公司独立的发票归集设置文件路径（随公司切换）。"""
+    return Path(config.DATA_DIR) / "invoice_collector.json"
+
+
+def legacy_settings() -> dict[str, Any]:
+    """读取旧版全局设置（只读提示；不自动套用到任何公司）。"""
+    try:
+        if SETTINGS_PATH.exists():
+            raw = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return {**default_settings(), **{key: raw[key] for key in default_settings() if key in raw}}
+    except Exception:  # noqa: BLE001
+        pass
+    return default_settings()
 
 
 def default_settings() -> dict[str, Any]:
@@ -49,9 +67,10 @@ def default_settings() -> dict[str, Any]:
 
 def load_settings() -> dict[str, Any]:
     data = default_settings()
+    path = settings_path()
     try:
-        if SETTINGS_PATH.exists():
-            raw = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+        if path.exists():
+            raw = json.loads(path.read_text(encoding="utf-8"))
             if isinstance(raw, dict):
                 data.update({key: raw[key] for key in data if key in raw})
     except Exception:  # noqa: BLE001
@@ -70,10 +89,11 @@ def save_settings(settings: dict[str, Any]) -> dict[str, Any]:
     except (TypeError, ValueError):
         data["email_port"] = 993
         data["email_days"] = 30
-    SETTINGS_PATH.parent.mkdir(parents=True, exist_ok=True)
-    SETTINGS_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
     try:
-        os.chmod(SETTINGS_PATH, 0o600)
+        os.chmod(path, 0o600)
     except OSError:
         pass
     return data
@@ -303,5 +323,5 @@ def recent_logs(limit: int = 50) -> list[dict[str, Any]]:
 __all__ = [
     "default_settings", "load_settings", "save_settings",
     "collect_folder", "collect_email", "test_email", "maybe_auto_scan", "recent_logs",
-    "ALLOWED_EXTENSIONS", "INBOX_DIR", "SETTINGS_PATH",
+    "ALLOWED_EXTENSIONS", "INBOX_DIR", "SETTINGS_PATH", "settings_path", "legacy_settings",
 ]

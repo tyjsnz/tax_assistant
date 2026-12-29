@@ -10,8 +10,8 @@
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![Version](https://img.shields.io/badge/version-1.69.1-informational)
-![Tests](https://img.shields.io/badge/tests-980%20passed-brightgreen)
+![Version](https://img.shields.io/badge/version-1.69.2-informational)
+![Tests](https://img.shields.io/badge/tests-983%20passed-brightgreen)
 ![GitHub release](https://img.shields.io/github/v/release/tyjsnz/tax_assistant)
 ![GitHub stars](https://img.shields.io/github/stars/tyjsnz/tax_assistant?style=social)
 
@@ -149,7 +149,7 @@
 | 📦 账套交接包 | 公司迁移/换代账/注销前留档：原始 CSV + 可读 Excel + 归档文件 + 清单哈希；支持加密、交接签收单 PDF、导入为新公司；不含 API Key/全局设置 | 本地打包 + SHA-256；可选附件 |
 | 📄 发票 OCR | 调用 DeepSeek OCR 识别拍照/扫描发票，预览号码/日期/金额/购销方后确认入池；仅预览，不直接入账 | DeepSeek OCR API（复用设置页全局 Key；OCR 页不单独填 Key） |
 | 🌐 政策联网核验 | 用 DeepSeek Search/Fetch 检索官方税务站点并抓取正文，附来源与日期；不自动改政策参数 | DeepSeek Search/Fetch API（可选，需 Key） |
-| 📬 发票归集 | 本地文件夹扫描 + 专用邮箱 IMAP 只读拉取 PDF/OFD/XML/XLSX，自动解析/按票号严格去重/入池/生成匹配建议；支持启动时自动扫描 + 命令行定时任务 + 对账看板（重复/疑似红冲/跨期/失败）+ 二维码解码/官方查验入口 + 人工复核/查验状态；邮箱授权码本地 600 权限 | 本地文件 + imaplib + 现有发票解析器 |
+| 📬 发票归集 | 本地文件夹扫描 + 专用邮箱 IMAP 只读拉取 PDF/OFD/XML/XLSX，**每家公司独立文件夹/邮箱设置**，自动解析/按票号严格去重/入池/生成匹配建议；支持启动时自动扫描 + 命令行定时任务 + 对账看板（重复/疑似红冲/跨期/失败）+ 二维码解码/官方查验入口 + 人工复核/查验状态；邮箱授权码本地 600 权限 | 本地文件 + imaplib + 现有发票解析器 |
 | ⚡ AI 代办 | 预览 + 一键执行本地确定性操作：生成工资表、票据匹配入账、生成并归档申报包、导出离职更正操作单；**一键季度流水线**（票据→工资→异常→申报包）；写操作前自动备份 | 确定性工具编排 + 本地备份；不登录电子税务局、不提交申报 |
 | 🧾 发票合规判断 | 规则式回答：能不能入账 / 能不能抵扣增值税 / 能不能企业所得税税前扣除；覆盖专票普票、收据白条、个人消费、跨年发票等场景 | 确定性规则 + 风险提示，不靠 AI 猜 |
 | 📥 票据与流水 | 批量导入数电票（XML/OFD/PDF）与**电子税务局全量发票导出 XLSX**、银行流水（CSV/Excel），按票号严格去重入池、自动匹配、一键确认入账并生成凭证 | 本地解析（xml/zipfile/pypdf/openpyxl）+ 确定性匹配打分 |
@@ -199,6 +199,7 @@ pip install -r requirements.txt
 
 浏览器访问终端输出的地址（默认 <http://localhost:8501>）。
 
+> 发票归集设置（文件夹/邮箱）**按公司独立保存**：扫描只进入当前公司账套，不会自动判断属于哪家公司；请为每家公司设置自己的文件夹。
 > 发票上传/归集支持电子税务局「全量发票查询」导出的 **XLSX**（含发票基础信息/信息汇总表），也支持 XML/OFD/PDF；
 > 导入时按**发票号码严格比对**，系统已有同票号（即使日期/金额不同）坚决跳过，不会重复导入。
 >
@@ -714,4 +715,4 @@ data/
 
 ---
 
-*版本 1.69.1 · 最后更新：2026 年 12 月 · 维护者：snz <274043505@qq.com>*
+*版本 1.69.2 · 最后更新：2026 年 12 月 · 维护者：snz <274043505@qq.com>*
