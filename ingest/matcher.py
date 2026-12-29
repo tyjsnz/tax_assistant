@@ -515,6 +515,62 @@ def post_invoice_direct(invoice_id: str, *, note: str = "", settlement: str = "u
     }
 
 
+def post_invoice_direct_batch(
+    invoice_ids: Iterable[str],
+    *,
+    settlement: str = "unpaid",
+    note: str = "",
+) -> dict[str, Any]:
+    """批量把未入账发票直接生成台账与凭证（逐张独立，单张失败不阻塞其余）。
+
+    settlement: paid=已收款/已付款（记银行存款）；unpaid=未收款/未付款（记应收/应付）。
+    """
+    if settlement not in ("paid", "unpaid"):
+        raise ValueError("入账方式不合法，应为 paid 或 unpaid")
+    unique_ids = list(dict.fromkeys(str(item) for item in invoice_ids if str(item or "").strip()))
+    posted: list[dict[str, Any]] = []
+    failures: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    for invoice_id in unique_ids:
+        invoice = table(INVOICE_TABLE).get(invoice_id) or {}
+        label = _first_text(invoice.get("invoice_no")) or invoice_id
+        try:
+            result = post_invoice_direct(invoice_id, note=note, settlement=settlement)
+        except Exception as exc:  # noqa: BLE001 - 单张失败继续处理其余
+            failures.append({"invoice_id": invoice_id, "invoice_no": label, "error": str(exc)})
+            continue
+        for warning in result.get("warnings") or []:
+            text = str(warning)
+            if text not in warnings:
+                warnings.append(text)
+        posted.append({"invoice_id": invoice_id, "invoice_no": label, **result})
+    def _record_amount(result: dict[str, Any]) -> float:
+        record = (result.get("ledger") or {}).get("record") or {}
+        value = record.get("inclusive_amount")
+        if value is None or value == "":
+            value = record.get("amount")
+        return float(value or 0.0)
+
+    total_amount = round2(sum(_record_amount(item) for item in posted))
+    log_user_action(
+        "批量发票直接入账",
+        f"选中 {len(unique_ids)} 张，成功 {len(posted)} 张、失败 {len(failures)} 张，"
+        f"入账方式 {'已收款/已付款' if settlement == 'paid' else '未收款/未付款'}，"
+        f"台账净额 {total_amount:.2f} 元",
+    )
+    return {
+        "ok": not failures,
+        "settlement": settlement,
+        "requested": len(unique_ids),
+        "posted": posted,
+        "posted_count": len(posted),
+        "failed_count": len(failures),
+        "failures": failures,
+        "warnings": warnings,
+        "total_amount": total_amount,
+    }
+
+
 def _invoice_has_ledger(invoice: dict[str, Any]) -> bool:
     """发票是否已在收入/费用台账中生成记录（以发票号码对应）。"""
     invoice_no = _first_text(invoice.get("invoice_no"))
@@ -774,6 +830,7 @@ __all__ = [
     "suggest_matches",
     "list_matches",
     "confirm_match",
+    "post_invoice_direct_batch",
     "find_unbacked_booked",
     "reset_unbacked_booked",
     "explain_unmatched",

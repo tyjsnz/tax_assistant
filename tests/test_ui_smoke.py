@@ -755,8 +755,9 @@ def test_invoice_task_actions_render() -> None:
     _assert_clean(at, "票据与流水（待办动作）")
     body = "\n".join(str(item.value) for item in [*at.markdown, *at.caption, *at.info])
     assert "没有银行流水" in body and "发票直接入账" in body
-    assert at.button(key="ingest_direct_post")
-    assert at.button(key="ingest_direct_ignore")
+    assert at.button(key="ingest_direct_batch_post")
+    assert at.button(key="ingest_direct_batch_ignore")
+    assert at.checkbox(key="ingest_direct_select_all") is not None
 
 
 def test_iit_import_tab_renders() -> None:
@@ -994,11 +995,14 @@ def test_direct_invoice_posting_from_ingest() -> None:
     at = _new_app()
     _goto(at, "📥 票据与流水")
     _assert_clean(at, "票据与流水（直接入账前）")
-    assert at.button(key="ingest_direct_post") is not None
-    options = list(at.selectbox(key="ingest_direct_select").options)
-    assert any("湖南省烟草公司郴州市公司" in option and "技术服务费" in option for option in options), options
-    at.button(key="ingest_direct_post").click().run()
-    _assert_clean(at, "票据与流水（直接入账后）")
+    assert at.button(key="ingest_direct_batch_post") is not None
+    frame_text = at.data_editor[0].value.to_csv(index=False) if at.data_editor else ""
+    assert "湖南省烟草公司郴州市公司" in frame_text and "技术服务费" in frame_text
+    at.checkbox(key="ingest_direct_select_all").set_value(True).run()
+    _assert_clean(at, "票据与流水（全选后）")
+    at.checkbox(key="ingest_direct_batch_confirm").set_value(True).run()
+    at.button(key="ingest_direct_batch_post").click().run()
+    _assert_clean(at, "票据与流水（批量直接入账后）")
     assert store.table("invoices").get(inv["id"])["status"] == "已入账"
     assert store.table("income").count() == 1
     assert float(store.table("income").read()[0]["inclusive_amount"]) == 45000.0
@@ -1030,10 +1034,13 @@ def test_direct_red_invoice_posting_ui() -> None:
     at = _new_app()
     _goto(at, "📥 票据与流水")
     _assert_clean(at, "票据与流水（红字直接入账前）")
-    options = list(at.selectbox(key="ingest_direct_select").options)
-    assert any("财付通支付科技有限公司" in option and "759.21" in option for option in options)
-    at.button(key="ingest_direct_post").click().run()
-    _assert_clean(at, "票据与流水（红字直接入账后）")
+    frame_text = at.data_editor[0].value.to_csv(index=False) if at.data_editor else ""
+    assert "财付通支付科技有限公司" in frame_text and "759.21" in frame_text
+    at.checkbox(key="ingest_direct_select_all").set_value(True).run()
+    _assert_clean(at, "票据与流水（红字全选后）")
+    at.checkbox(key="ingest_direct_batch_confirm").set_value(True).run()
+    at.button(key="ingest_direct_batch_post").click().run()
+    _assert_clean(at, "票据与流水（红字批量直接入账后）")
     assert store.table("invoices").get(inv["id"])["status"] == "已入账"
     rows = store.table("income").read()
     assert len(rows) == 1
@@ -1179,3 +1186,45 @@ def test_collector_folder_path_isolated_per_company_ui() -> None:
     # 公司B的设置没有被公司A覆盖
     workspace.activate(second_id)
     assert collector.load_settings()["folder_path"] == folder_b
+
+
+def test_direct_batch_select_all_paid_posts_multiple() -> None:
+    """全选多张未入账发票 + 已收款/已付款，一次批量入账并生成凭证。"""
+    from ledger import store
+
+    inv1 = store.table("invoices").append({
+        "invoice_no": "UIBATCH001", "invoice_date": "2026-12-20", "direction": "进项",
+        "seller": "批量供应商A", "buyer": "测试公司", "item_name": "办公用品",
+        "total_inclusive": 500.0, "invoice_type": "普票", "status": "待匹配",
+    })
+    inv2 = store.table("invoices").append({
+        "invoice_no": "UIBATCH002", "invoice_date": "2026-12-21", "direction": "进项",
+        "seller": "批量供应商B", "buyer": "测试公司", "item_name": "差旅住宿",
+        "total_inclusive": 300.0, "invoice_type": "普票", "status": "待匹配",
+    })
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（批量全选前）")
+    at.checkbox(key="ingest_direct_select_all").set_value(True).run()
+    _assert_clean(at, "票据与流水（批量全选后）")
+    at.radio(key="ingest_direct_settlement").set_value("已收款/已付款（记银行存款）").run()
+    at.checkbox(key="ingest_direct_batch_confirm").set_value(True).run()
+    at.button(key="ingest_direct_batch_post").click().run()
+    _assert_clean(at, "票据与流水（批量已付款入账后）")
+
+    assert store.table("invoices").get(inv1["id"])["status"] == "已入账"
+    assert store.table("invoices").get(inv2["id"])["status"] == "已入账"
+    assert store.table("expense").count() == 2
+    assert store.table("open_items").count() == 0
+    assert store.table("journal_entries").count() == 2
+    success_text = "\n".join(str(item.value) for item in at.success)
+    assert "批量入账完成" in success_text and "成功 2 张" in success_text
+    # 批量完成后全选框应重置：新增一张待入账发票再刷新，不能被自动全选
+    store.table("invoices").append({
+        "invoice_no": "UIBATCH003", "invoice_date": "2026-12-22", "direction": "进项",
+        "seller": "批量供应商C", "buyer": "测试公司", "item_name": "办公耗材",
+        "total_inclusive": 100.0, "invoice_type": "普票", "status": "待匹配",
+    })
+    at.run()
+    _assert_clean(at, "票据与流水（批量完成后新增待办）")
+    assert at.checkbox(key="ingest_direct_select_all").value is False
