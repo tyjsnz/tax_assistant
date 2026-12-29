@@ -1231,3 +1231,46 @@ def test_direct_batch_select_all_paid_posts_multiple() -> None:
     at.run()
     _assert_clean(at, "票据与流水（批量完成后新增待办）")
     assert at.checkbox(key="ingest_direct_select_all").value is False
+
+
+def test_business_analysis_one_click_invoice_tax_fix_ui() -> None:
+    """经营分析页：发现发票票面税额与台账/凭证不一致时，有提示并可一键修正。"""
+    from ledger import income_ledger, invoice_tax_repair, journal
+    from ledger.store import table
+
+    no = "UI3PCT-FIX-001"
+    table("invoices").append({
+        "invoice_no": no, "invoice_date": "2026-12-23", "direction": "销项",
+        "seller": "昆明霖尚科技有限公司", "buyer": "UI测试客户", "invoice_type": "专票",
+        "amount_exclusive": 16990.29, "tax_amount": 509.71, "total_inclusive": 17500.0,
+        "item_name": "*生产生活服务*技术服务费", "status": "已入账",
+    })
+    rec = income_ledger.add_income(
+        "2026-12-23", "UI测试客户", 17500.0, exclusive_amount=17326.73, vat_amount=173.27,
+        invoice_no=no, invoice_type="专票", description="专票 " + no,
+    )
+    posted = journal.post_entry(journal.build_income_entry(rec, debit_account="应收账款"))
+
+    at = _new_app()
+    _goto(at, "📊 经营分析")
+    _assert_clean(at, "经营分析（税额不一致提示）")
+    warnings = "\n".join(str(w.value) for w in at.warning)
+    assert "税额与发票票面不一致" in warnings and "336.44" in warnings
+    fix_button = at.button(key="income_tax_fix_btn")
+    assert fix_button.disabled is True, "未勾选确认前不能一键修正"
+
+    at.checkbox(key="income_tax_fix_confirm").set_value(True).run()
+    at.button(key="income_tax_fix_btn").click().run()
+    _assert_clean(at, "经营分析（一键修正后）")
+
+    fixed = income_ledger.get_income(rec["id"])
+    assert fixed["exclusive_amount"] == 16990.29
+    assert fixed["vat_amount"] == 509.71
+    entry = journal.get_entry(posted["entry_no"])
+    by_account = {line["account"]: line for line in entry["lines"]}
+    assert by_account["主营业务收入"]["amount"] == 16990.29
+    assert by_account["应交税费—应交增值税"]["amount"] == 509.71
+    assert invoice_tax_repair.income_tax_mismatches() == []
+    assert not any(w.key == "income_tax_fix_btn" for w in at.button)
+    success = "\n".join(str(item.value) for item in at.success)
+    assert "已按发票票面税额修正 1 笔" in success

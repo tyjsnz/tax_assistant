@@ -18,13 +18,99 @@ def _money_table(rows: list[dict], columns: dict[str, str]) -> pd.DataFrame:
 FLASH_KEY = "_analysis_flash"
 
 
-def _flash(message: str) -> None:
-    st.session_state.setdefault(FLASH_KEY, []).append(message)
+def _flash(message: str, level: str = "success") -> None:
+    st.session_state.setdefault(FLASH_KEY, []).append({"message": message, "level": level})
 
 
 def _show_flash() -> None:
-    for message in st.session_state.pop(FLASH_KEY, []) or []:
-        st.success(message, icon="✅")
+    for item in st.session_state.pop(FLASH_KEY, []) or []:
+        if isinstance(item, dict):
+            message, level = str(item.get("message") or ""), str(item.get("level") or "success")
+        else:
+            message, level = str(item), "success"
+        if level == "warning":
+            st.warning(message, icon="⚠️")
+        elif level == "error":
+            st.error(message)
+        else:
+            st.success(message, icon="✅")
+
+
+def _render_income_tax_fix(data: dict) -> None:
+    """发现收入台账/凭证税额与发票票面不一致时，在页面顶部提供一键修正。"""
+    from ledger import invoice_tax_repair
+
+    try:
+        mismatches = invoice_tax_repair.income_tax_mismatches(start=data["start"], end=data["end"])
+    except Exception:  # noqa: BLE001 - 检查失败不影响经营分析展示
+        return
+    if not mismatches:
+        return
+    total_diff = round(sum(float(item.get("diff_amount") or 0) for item in mismatches), 2)
+    st.warning(
+        f"发现 **{len(mismatches)} 笔**收入台账/凭证的税额与发票票面不一致，涉及差额 **¥{total_diff:,.2f}**。"
+        "常见原因：旧版本按默认 1% 拆分，而发票票面是 3%（或其他税率）。"
+        "当前版本入账会优先按发票票面的不含税金额/税额；历史数据可在下方核对后一键修正。",
+        icon="🛠️",
+    )
+    with st.container(border=True):
+        st.markdown("### 🛠 按发票票面税额一键修正")
+        st.caption(
+            "修正范围：收入台账的「不含税收入 / 增值税额」+ 对应凭证的「主营业务收入 / 应交税费—应交增值税」两行；"
+            "**含税金额、借方应收/银行存款不变**，不会改费用台账、工资、发票池；"
+            "修正前自动备份全部台账；修正后写入操作日志。"
+        )
+        frame = pd.DataFrame([
+            {
+                "发票号码": item.get("invoice_no"),
+                "日期": item.get("date"),
+                "客户": item.get("client"),
+                "含税金额": item.get("inclusive_amount"),
+                "台账收入": item.get("ledger_exclusive"),
+                "发票收入": item.get("invoice_exclusive"),
+                "台账税额": item.get("ledger_tax"),
+                "发票税额": item.get("invoice_tax"),
+                "凭证": item.get("entry_no") or "无",
+                "类型": item.get("kind"),
+            }
+            for item in mismatches
+        ])
+        st.dataframe(
+            frame, hide_index=True, width="stretch",
+            column_config={key: st.column_config.NumberColumn(format="¥%.2f") for key in ("含税金额", "台账收入", "发票收入", "台账税额", "发票税额")},
+        )
+        bad_journal = [item for item in mismatches if item.get("entry_no") and not item.get("journal_valid")]
+        if bad_journal:
+            st.warning("以下凭证无法自动识别收入/税额分录，需要人工核对：" + "、".join(str(item.get("invoice_no")) for item in bad_journal))
+        st.caption("若你曾手动改过收入台账但没改凭证，这里也会识别为「仅凭证」并一并修正。")
+        confirm = st.checkbox(
+            "我确认按发票票面税额修正以上收入台账与对应凭证（修正前会自动备份）",
+            key="income_tax_fix_confirm",
+            disabled=bool(bad_journal) and len(bad_journal) == len(mismatches),
+        )
+        can_fix = confirm and any(item.get("journal_valid", True) for item in mismatches)
+        if st.button(
+            f"🛠 一键按发票票面税额修正（{len(mismatches)} 笔）",
+            key="income_tax_fix_btn",
+            type="primary",
+            disabled=not can_fix,
+            help="只修正收入台账收入/税额及对应凭证两行；含税金额和应收/银行不变；修正前自动备份。",
+        ):
+            result = invoice_tax_repair.repair_income_tax_mismatches([item["income_id"] for item in mismatches])
+            cache.clear()
+            if result.get("failed"):
+                _flash(
+                    f"已修正 {result.get('count', 0)} 笔，失败 {len(result.get('failed') or [])} 笔；"
+                    + "；".join(f"{f.get('invoice_no')}：{f.get('error')}" for f in (result.get("failed") or [])[:5])
+                    + "。修正前备份已生成，请查看失败原因后重试。",
+                    "warning",
+                )
+            else:
+                _flash(
+                    f"已按发票票面税额修正 {result.get('count', 0)} 笔收入台账与凭证，差额合计 ¥{result.get('total_diff', 0):,.2f}；"
+                    f"已自动备份 {len(result.get('backups') or [])} 个台账文件，并写入操作日志。"
+                )
+            st.rerun()
 
 
 def _untagged_options(data: dict) -> tuple[list[str], dict[str, tuple[str, dict]]]:
@@ -108,6 +194,7 @@ def render() -> None:
     _show_flash()
     range_key = st.selectbox("分析期间", list(analysis.RANGES), index=1, key="analysis_range")
     data = analysis.build_analysis(range_key)
+    _render_income_tax_fix(data)
     if data["untagged"]["total"]:
         _render_untagged_helper(data)
     else:

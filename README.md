@@ -10,8 +10,8 @@
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![Version](https://img.shields.io/badge/version-1.69.5-informational)
-![Tests](https://img.shields.io/badge/tests-987%20passed-brightgreen)
+![Version](https://img.shields.io/badge/version-1.69.6-informational)
+![Tests](https://img.shields.io/badge/tests-993%20passed-brightgreen)
 ![GitHub release](https://img.shields.io/github/v/release/tyjsnz/tax_assistant)
 ![GitHub stars](https://img.shields.io/github/stars/tyjsnz/tax_assistant?style=social)
 
@@ -145,6 +145,7 @@
 | 📊 汇算清缴 | 年度数据汇总、纳税调整（限额类自动 + 手工）、亏损弥补台账、汇算测算、年度申报辅助表与检查清单 | 确定性引擎 + 台账 + bundle/Excel，不代替电子税务局申报 |
 | 📄 工商年报 / 残保金 | 工商年报数据准备表（企业信息/资产估算/人数/校验）、残保金测算（1.5% 比例、分档减缴、30 人以下免征）、社保/残保金申报提醒 | 台账汇总 + 确定性测算 + 清单，不代替公示系统/残联申报 |
 | 🧮 算税引擎 | 增值税及附加、企业所得税（年度/季度预缴）、研发费用加计扣除、印花税 | **确定性 Python 代码**（Decimal 精确计算），LLM 不参与计算 |
+| 📊 经营分析 | 按项目/客户看收入、费用、利润；**自动检查发票票面税额与收入台账/凭证是否一致**，发现历史差异时页面提示并可**一键按发票票面税额修正**（同时改台账与凭证、自动备份、写操作日志） | 管理口径，不用于纳税申报 |
 | 📒 台账管理 | 收入 / 费用 / 研发辅助账 / 合同台账，自然语言录入，CSV 导入导出，分录自动生成 | SQLite 之外轻量 CSV 台账 + 原子写入 |
 | 📦 账套交接包 | 公司迁移/换代账/注销前留档：原始 CSV + 可读 Excel + 归档文件 + 清单哈希；支持加密、交接签收单 PDF、导入为新公司；不含 API Key/全局设置 | 本地打包 + SHA-256；可选附件 |
 | 📄 发票 OCR | 调用 DeepSeek OCR 识别拍照/扫描发票，预览号码/日期/金额/购销方后确认入池；仅预览，不直接入账 | DeepSeek OCR API（复用设置页全局 Key；OCR 页不单独填 Key） |
@@ -717,4 +718,4 @@ data/
 
 ---
 
-*版本 1.69.5 · 最后更新：2026 年 12 月 · 维护者：snz <274043505@qq.com>*
+*版本 1.69.6 · 最后更新：2026 年 12 月 · 维护者：snz <274043505@qq.com>*
