@@ -829,6 +829,9 @@ def test_business_analysis_page_renders() -> None:
     _goto(at, "📊 经营分析")
     _assert_clean(at, "经营分析")
     assert at.button(key="analysis_export")
+    captions = "\n".join(str(item.value) for item in at.caption)
+    assert "收入 = 不含税收入" in captions and "费用 = 含税金额" in captions
+    assert "看全年请把「分析期间」切到「本年」" in captions
 
 
 def test_iit_annual_tab_renders() -> None:

@@ -10,7 +10,7 @@
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![Version](https://img.shields.io/badge/version-1.69.3-informational)
+![Version](https://img.shields.io/badge/version-1.69.4-informational)
 ![Tests](https://img.shields.io/badge/tests-986%20passed-brightgreen)
 ![GitHub release](https://img.shields.io/github/v/release/tyjsnz/tax_assistant)
 ![GitHub stars](https://img.shields.io/github/stars/tyjsnz/tax_assistant?style=social)
@@ -717,4 +717,4 @@ data/
 
 ---
 
-*版本 1.69.3 · 最后更新：2026 年 12 月 · 维护者：snz <274043505@qq.com>*
+*版本 1.69.4 · 最后更新：2026 年 12 月 · 维护者：snz <274043505@qq.com>*
