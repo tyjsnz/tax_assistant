@@ -1276,3 +1276,18 @@ def test_business_analysis_one_click_invoice_tax_fix_ui() -> None:
     assert not any(w.key == "income_tax_fix_btn" for w in at.button)
     success = "\n".join(str(item.value) for item in at.success)
     assert "已按发票票面税额修正 1 笔" in success
+
+
+def test_settlement_annual_return_archive_tab_renders() -> None:
+    """汇算清缴：新增「报表归档」标签，可上传已申报年度申报表 PDF 归档。"""
+    at = _new_app()
+    _goto(at, "📊 汇算清缴")
+    _assert_clean(at, "汇算清缴（报表归档）")
+    labels = [tab.label for tab in at.tabs]
+    assert any("报表归档" in label for label in labels)
+    uploader = at.file_uploader(key="annual_return_pdf_upload")
+    assert uploader is not None
+    body = "\n".join(str(item.value) for item in [*at.markdown, *at.caption, *at.info])
+    assert "A100000" in body and "亏损" in body
+    assert "暂无已归档的年度申报表" in body
+    assert "不上传" in body

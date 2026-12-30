@@ -22,7 +22,7 @@
 | [CONTRACTS_P1_C.md](CONTRACTS_P1_C.md) | 开发者 | 汇算清缴契约 |
 | [CONTRACTS_P1_D.md](CONTRACTS_P1_D.md) | 开发者 | 工商年报/残保金契约 |
 
-另见：[RELEASE_NOTES_v1.69.7.md](RELEASE_NOTES_v1.69.7.md)（当前版本发布说明）、[v1.69.6](RELEASE_NOTES_v1.69.6.md)、[v1.69.5](RELEASE_NOTES_v1.69.5.md)、[v1.69.4](RELEASE_NOTES_v1.69.4.md)。
+另见：[RELEASE_NOTES_v1.69.8.md](RELEASE_NOTES_v1.69.8.md)（当前版本发布说明）、[v1.69.7](RELEASE_NOTES_v1.69.7.md)、[v1.69.6](RELEASE_NOTES_v1.69.6.md)、[v1.69.5](RELEASE_NOTES_v1.69.5.md)。
 
 在线：官网 https://tax.flacn.net ｜ 演示 https://tax.flacn.net/app/ ｜ 源码 https://github.com/tyjsnz/tax_assistant
 

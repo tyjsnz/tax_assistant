@@ -14,6 +14,7 @@ import streamlit as st
 
 from ui.components import downloads
 from ui.components import cache, formatting as F, settlement_api as SA, theme, ui
+from ledger import annual_return as AR
 
 FLASH_KEY = "_settlement_flash"
 STATE_SETTLEMENT = "settlement_result"
@@ -1129,6 +1130,135 @@ def _render_checklist_tab(year: str) -> None:
 
 
 # =============================================================================
+# Tab 6：已申报年度申报表归档
+# =============================================================================
+def _render_annual_return_archive(year: str) -> None:
+    ui.section(
+        "📥 已申报年度申报表归档",
+        "把电子税务局实际申报成功的 A100000 / A106000 年度申报表 PDF 原样留存到系统，"
+        "解析主表关键数据与亏损明细，自动衔接亏损弥补台账；以后年度汇算可继续使用。",
+    )
+    st.caption(
+        "只支持电子税务局导出的**文字版 PDF**（扫描图片 PDF 暂不支持）；"
+        "文件只保存在当前公司本地数据目录，不上传、不提交 Git。"
+        "这里形成的是「年度申报台账」（申报表原件 + 主表摘要 + 亏损结转），"
+        "不会重建该年度收入/费用明细账。"
+    )
+    uploaded = st.file_uploader(
+        "上传已申报的企业所得税年度申报表 PDF（A100000/A106000）",
+        type=["pdf"],
+        key="annual_return_pdf_upload",
+        help="上传后点「解析并归档」；同一份文件重复上传不会重复归档、重复加亏损。",
+    )
+    if uploaded is not None:
+        raw = uploaded.getvalue()
+        st.caption(f"已选择：{uploaded.name}（{max(len(raw) // 1024, 1)} KB）")
+        if st.button("📥 解析并归档年度申报表", key="annual_return_import_btn", type="primary", width="content"):
+            try:
+                result = AR.import_annual_return_pdf(raw, uploaded.name)
+            except Exception as exc:  # noqa: BLE001
+                ui.failure("年度申报表解析/归档失败。", exc, show_traceback=False)
+            else:
+                if not result.get("ok"):
+                    st.error("未能解析：" + "；".join(str(x) for x in (result.get("errors") or ["解析失败"])))
+                else:
+                    added = result.get("losses_added") or []
+                    updated = result.get("losses_updated") or []
+                    if added or updated:
+                        loss_text = f"；亏损台账新增 {len(added)} 条、更新 {len(updated)} 条"
+                    else:
+                        loss_text = "；亏损台账无需改动"
+                    _flash(f"已归档 {result.get('year')} 年度已申报申报表（{result.get('archive', {}).get('file_name') or ''}）{loss_text}。")
+                    cache.clear()
+                    st.rerun()
+
+    archives = AR.list_annual_returns()
+    if not archives:
+        st.info("暂无已归档的年度申报表。上传 2025 年度申报表 PDF 后，会在这里形成 2025 年年度申报台账。", icon="📚")
+    else:
+        st.markdown(f"### 📚 已归档年度申报表（{len(archives)} 份）")
+        st.dataframe(
+            pd.DataFrame([
+                {
+                    "年度": row.get("year"),
+                    "申报日期": row.get("filing_date") or "—",
+                    "归档时间": row.get("created_at"),
+                    "文件名": row.get("file_name"),
+                    "SHA-256": str(row.get("file_hash") or "")[:16] + "…",
+                    "大小(KB)": round(float(row.get("size_bytes") or 0) / 1024, 1),
+                }
+                for row in archives
+            ]),
+            hide_index=True, width="stretch",
+        )
+        options = {f"{row.get('year')} 年度 · {row.get('file_name')}": row for row in archives}
+        selected_label = st.selectbox("查看已归档年度", list(options), key="annual_return_view_year")
+        row = options[selected_label]
+        summary = row.get("summary_json") or {}
+        if isinstance(summary, str):
+            import json
+            try:
+                summary = json.loads(summary)
+            except Exception:  # noqa: BLE001
+                summary = {}
+        st.markdown(f"#### {row.get('year')} 年度申报摘要（来自归档申报表）")
+        st.dataframe(
+            pd.DataFrame([
+                {"项目": "营业收入", "金额": summary.get("revenue")},
+                {"项目": "营业成本", "金额": summary.get("cost")},
+                {"项目": "税金及附加", "金额": summary.get("taxes_surcharges")},
+                {"项目": "管理费用", "金额": summary.get("admin_expense")},
+                {"项目": "利润总额", "金额": summary.get("profit_total")},
+                {"项目": "纳税调整增加额", "金额": summary.get("adjustment_add")},
+                {"项目": "纳税调整后所得", "金额": summary.get("adjusted_income")},
+                {"项目": "弥补以前年度亏损", "金额": summary.get("loss_used")},
+                {"项目": "应纳税所得额", "金额": summary.get("taxable_income")},
+                {"项目": "应纳所得税额", "金额": summary.get("tax_payable")},
+                {"项目": "实际应纳所得税额", "金额": summary.get("actual_tax")},
+                {"项目": "已预缴税额", "金额": summary.get("prepaid_tax")},
+                {"项目": "本年应补（退）税额", "金额": summary.get("payable")},
+            ]),
+            hide_index=True, width="stretch",
+            column_config={"金额": st.column_config.NumberColumn(format="¥%.2f")},
+        )
+        st.caption(
+            f"申报日期：{row.get('filing_date') or '未识别'} · 从业人员：{summary.get('employees') if summary.get('employees') is not None else '—'} 人 · "
+            f"资产总额（平均，万元）：{summary.get('total_assets_wan') if summary.get('total_assets_wan') is not None else '—'} · "
+            f"小型微利企业：{'是' if summary.get('small_low_profit') else '否'} · "
+            f"可结转以后年度弥补亏损合计：{F.fmt_money(summary.get('carryforward_total'))}"
+        )
+        losses = row.get("losses_json") or []
+        if isinstance(losses, str):
+            import json
+            try:
+                losses = json.loads(losses)
+            except Exception:  # noqa: BLE001
+                losses = []
+        carry_rows = [item for item in losses if float(item.get("carried_forward") or 0) > 0 or float(item.get("used_this_year") or 0) > 0]
+        if carry_rows:
+            st.markdown("#### 亏损弥补明细（A106000）")
+            st.dataframe(
+                pd.DataFrame([
+                    {"亏损年度": item.get("year"), "当年亏损额": item.get("loss_original"),
+                     "本年度弥补": item.get("used_this_year"), "可结转以后年度": item.get("carried_forward"),
+                     "到期年度": item.get("expire_year")}
+                    for item in carry_rows
+                ]),
+                hide_index=True, width="stretch",
+                column_config={key: st.column_config.NumberColumn(format="¥%.2f") for key in ("当年亏损额", "本年度弥补", "可结转以后年度")},
+            )
+        file_bytes = AR.read_annual_return_file(row)
+        if file_bytes:
+            st.download_button(
+                f"⬇️ 下载 {row.get('year')} 年度已归档申报表 PDF",
+                data=file_bytes,
+                file_name=str(row.get("file_name") or f"企业所得税年度申报表_{row.get('year')}.pdf"),
+                mime="application/pdf",
+                key=f"annual_return_download_{row.get('id')}",
+            )
+        st.caption("归档原件、摘要和亏损数据已保存在当前公司数据目录；备份/交接时可一并保留。")
+
+# =============================================================================
 # 页面入口
 # =============================================================================
 def render() -> None:
@@ -1150,7 +1280,7 @@ def render() -> None:
         key=YEAR_KEY,
     )
     tabs = st.tabs(
-        ["📅 年度数据", "✍️ 纳税调整", "📉 亏损弥补", "📄 申报辅助表", "✅ 检查清单"]
+        ["📅 年度数据", "✍️ 纳税调整", "📉 亏损弥补", "📄 申报辅助表", "✅ 检查清单", "📥 报表归档"]
     )
     with tabs[0]:
         _render_annual_tab(year)
@@ -1162,3 +1292,5 @@ def render() -> None:
         _render_annual_return_tab(year)
     with tabs[4]:
         _render_checklist_tab(year)
+    with tabs[5]:
+        _render_annual_return_archive(year)

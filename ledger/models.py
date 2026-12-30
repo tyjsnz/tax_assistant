@@ -579,6 +579,27 @@ TABLE_DEFS: dict[str, dict[str, Any]] = {
             _col("updated_at", "str", "更新时间"),
         ],
     },
+    # 已申报企业所得税年度申报表归档（A100000/A106000，v1.69.8）
+    "annual_return_archives": {
+        "file": "annual_return_archives.csv",
+        "prefix": "ARA",
+        "label": "年度申报表归档",
+        "columns": [
+            _col("id", "id", "编号"),
+            _col("year", "str", "年度"),
+            _col("form_type", "str", "表单"),
+            _col("file_name", "str", "文件名"),
+            _col("path", "str", "归档路径"),
+            _col("file_hash", "str", "SHA-256"),
+            _col("size_bytes", "int", "文件大小"),
+            _col("summary_json", "json", "申报摘要"),
+            _col("losses_json", "json", "亏损明细"),
+            _col("filing_date", "str", "申报日期"),
+            _col("note", "str", "备注"),
+            _col("created_at", "str", "创建时间"),
+            _col("updated_at", "str", "更新时间"),
+        ],
+    },
     # 个税异议申诉台账（P1-E：离职多申报/员工投诉处理）
     "tax_disputes": {
         "file": "tax_disputes.csv",
