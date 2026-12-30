@@ -1291,3 +1291,29 @@ def test_settlement_annual_return_archive_tab_renders() -> None:
     assert "A100000" in body and "亏损" in body
     assert "暂无已归档的年度申报表" in body
     assert "不上传" in body
+
+
+def test_invoice_calculator_q1_3pct_uses_3_percent() -> None:
+    """算税工作台 → 开票与税额计算：2026Q1 的 3% 专票按 3% 估算，不是 1%。"""
+    from ledger import store
+
+    store.table("invoices").append({
+        "invoice_no": "UI3PCT-Q1-001", "invoice_date": "2026-02-25", "direction": "销项",
+        "invoice_type": "专票", "seller": "测试公司", "buyer": "客户",
+        "total_inclusive": 451060.0, "amount_exclusive": 437922.33, "tax_amount": 13137.67,
+        "status": "已入账",
+    })
+    at = _new_app()
+    _goto(at, "🧮 算税工作台")
+    _assert_clean(at, "算税工作台（3%专票）")
+    tabs = at.tabs
+    calc_tab = next(tab for tab in tabs if "开票算税" in tab.label)
+    # AppTest 中所有 tab 内容都会渲染；直接把期间设为 2026Q1
+    at.selectbox(key="invoice_period").set_value("2026Q1").run()
+    _assert_clean(at, "开票算税（Q1）")
+    metric_text = "\n".join(f"{m.label}={m.value}" for m in at.metric)
+    frame_text = "\n".join(df.value.to_csv(index=False) for df in at.dataframe if hasattr(df.value, "to_csv"))
+    body = metric_text + "\n" + frame_text + "\n" + "\n".join(str(item.value) for item in [*at.markdown, *at.caption, *at.info])
+    # 年度汇总应显示 13,137.67，而不是 4,465.94
+    assert "13,137.67" in body or "13137.67" in body
+    assert "4,465.94" not in body and "4465.94" not in body

@@ -138,6 +138,11 @@ def _prefill_vat() -> None:
         return
     st.session_state["calc_vat_total"] = float(totals.get("total_inclusive") or 0)
     st.session_state["calc_vat_special"] = float(totals.get("special_inclusive") or 0)
+    try:
+        std3 = float(invoice_tax.invoice_totals(period).get("standard3_inclusive") or 0)
+    except Exception:  # noqa: BLE001
+        std3 = 0.0
+    st.session_state["calc_vat_standard3"] = std3
     st.session_state["_calc_vat_source"] = f"收入台账 {period}（{totals.get('count', 0)} 笔）"
     st.session_state.pop("_calc_vat_error", None)
 
@@ -145,11 +150,12 @@ def _prefill_vat() -> None:
 def _render_vat() -> None:
     ui.section(
         "增值税及附加税费（按季申报）",
-        "小规模纳税人 3% 征收率减按 1%；季度不含税销售额不超过 30 万元免征增值税。",
+        "小规模纳税人 3% 征收率减按 1%；季度不含税销售额不超过 30 万元免征增值税。"
+        "⚠️ 若就某笔业务放弃 1% 减税、按 3% 开具了专票，请把该笔金额填入「其中：3% 专票含税金额」，按 3% 计税。",
     )
     periods = LA.periods()
     period = st.selectbox("税款所属期", periods, index=0, key="calc_vat_period")
-    cols = st.columns([2, 2, 2])
+    cols = st.columns([2, 2, 2, 2])
     with cols[0]:
         total = st.number_input(
             "季度含税销售额（元）", min_value=0.0, step=1000.0, format="%.2f", key="calc_vat_total"
@@ -159,6 +165,12 @@ def _render_vat() -> None:
             "其中：专用发票含税金额（元）", min_value=0.0, step=1000.0, format="%.2f", key="calc_vat_special"
         )
     with cols[2]:
+        standard3 = st.number_input(
+            "其中：3% 专票含税金额（放弃 1% 减税）", min_value=0.0, step=1000.0, format="%.2f",
+            key="calc_vat_standard3",
+            help="按 3% 开具专票/按 3% 缴税的含税金额；该部分不适用 1% 减征。从台账取数会按发票票面税额自动识别。",
+        )
+    with cols[3]:
         st.write("")
         st.button(
             "📥 从台账取数",
@@ -173,8 +185,11 @@ def _render_vat() -> None:
     if st.session_state.get("_calc_vat_source"):
         _source_caption(st.session_state["_calc_vat_source"])
 
+    if standard3 > special or standard3 > total:
+        st.warning("「3% 专票金额」不能大于专票金额/含税总销售额，已按较小值计算，请核对。")
+        standard3 = min(standard3, special, total)
     try:
-        result = calc_vat(total, special, period)
+        result = calc_vat(total, special, period, standard3_inclusive=standard3)
     except Exception as exc:  # noqa: BLE001
         ui.failure("增值税计算失败，请检查输入金额。", exc)
         return
@@ -227,17 +242,19 @@ def _render_vat() -> None:
             width="stretch",
         )
 
-    _formula_block(
-        "计算公式",
-        [
-            f"不含税销售额 = 含税销售额 ÷ (1 + 1%) = {F.fmt_money(total)} ÷ 1.01 = **{F.fmt_money(result['total_exclusive'])}**",
-            f"免税判定：{result.get('limit_basis')}不含税 {F.fmt_money(result['total_exclusive'])} "
-            f"{'≤' if result.get('within_exemption_limit') else '>'} 免税额度 {F.fmt_money(result.get('exemption_limit'))}",
-            f"应缴增值税 = 应征销售额 × 1% = {F.fmt_money(result['vat_payable'])}",
-            f"附加税费 = 应缴增值税 × 12% × 六税两费减半 50% = {F.fmt_money(result['surtax'])}",
-            f"合计应纳税费 = 应缴增值税 + 附加税费 = {F.fmt_money(result['total_tax'])}",
-        ],
-    )
+    formulas = [
+        f"不含税销售额 = 1% 部分含税 ÷ 1.01 + 3% 专票部分含税 ÷ 1.03 = **{F.fmt_money(result['total_exclusive'])}**"
+        if standard3 > 0 else
+        f"不含税销售额 = 含税销售额 ÷ (1 + 1%) = {F.fmt_money(total)} ÷ 1.01 = **{F.fmt_money(result['total_exclusive'])}**",
+        f"免税判定：{result.get('limit_basis')}不含税 {F.fmt_money(result['total_exclusive'])} "
+        f"{'≤' if result.get('within_exemption_limit') else '>'} 免税额度 {F.fmt_money(result.get('exemption_limit'))}",
+        f"应缴增值税 = 1% 应征部分 × 1% + 3% 专票部分 × 3% = {F.fmt_money(result['vat_payable'])}"
+        if standard3 > 0 else
+        f"应缴增值税 = 应征销售额 × 1% = {F.fmt_money(result['vat_payable'])}",
+        f"附加税费 = 应缴增值税 × 12% × 六税两费减半 50% = {F.fmt_money(result['surtax'])}",
+        f"合计应纳税费 = 应缴增值税 + 附加税费 = {F.fmt_money(result['total_tax'])}",
+    ]
+    _formula_block("计算公式", formulas)
 
     ui.section("🧾 建议会计分录")
     _render_journal(period, result)
@@ -747,10 +764,14 @@ def _render_invoice_calculator() -> None:
         if st.button("🔄 从发票池带出本期已开票", key="invoice_autofill", width="stretch"):
             st.session_state["invoice_existing_total_input"] = float(auto["total_inclusive"])
             st.session_state["invoice_existing_special_input"] = float(auto["special_inclusive"])
+            st.session_state["invoice_existing_standard3_input"] = float(auto.get("standard3_inclusive") or 0)
             st.toast(f"已带出销项发票 {auto['count']} 张，含税合计 ¥{auto['total_inclusive']:,.2f}")
             st.rerun()
     with cols[1]:
-        st.caption(f"发票池本期：{auto['count']} 张 · 含税 ¥{auto['total_inclusive']:,.2f} · 专票 ¥{auto['special_inclusive']:,.2f}")
+        st.caption(
+            f"发票池本期：{auto['count']} 张 · 含税 ¥{auto['total_inclusive']:,.2f} · 专票 ¥{auto['special_inclusive']:,.2f}"
+            + (f" · 其中 3% 专票 ¥{auto.get('standard3_inclusive', 0):,.2f}" if auto.get('standard3_inclusive') else "")
+        )
     existing_total = st.number_input(
         "本期已开票总额（含税）", min_value=0.0, step=1000.0, format="%.2f",
         value=float(auto["total_inclusive"]),
@@ -764,6 +785,15 @@ def _render_invoice_calculator() -> None:
     if existing_special > existing_total:
         st.warning("已开专票金额大于已开票总额，已按总额封顶计算，请核对。")
         existing_special = existing_total
+    existing_standard3 = st.number_input(
+        "其中：已开 3% 专票金额（含税，放弃 1% 减税）", min_value=0.0, step=1000.0, format="%.2f",
+        value=float(auto.get("standard3_inclusive") or 0),
+        key="invoice_existing_standard3_input",
+        help="按 3% 开具的专票（放弃 1% 减税）按 3% 计算；不填会少算税。从发票池带出时按票面税额自动识别。",
+    )
+    if existing_standard3 > existing_special or existing_standard3 > existing_total:
+        st.warning("3% 专票金额不能大于专票金额/已开票总额，已按较小值计算，请核对。")
+        existing_standard3 = min(existing_standard3, existing_special, existing_total)
     st.markdown("**本次拟开票**")
     input_cols = st.columns([2, 2, 2])
     with input_cols[0]:
@@ -784,6 +814,7 @@ def _render_invoice_calculator() -> None:
         rate=rate_percent / 100.0,
         scope=scope_key,
         period=period,
+        existing_standard3=existing_standard3,
     )
     after = result["after"]
     before = result["before"]
@@ -813,9 +844,9 @@ def _render_invoice_calculator() -> None:
     })
     with st.expander("计算明细与免税判断", expanded=True):
         st.markdown(
-            f"- 计税周期：{scope}；免税额度：¥{result['limit']:,.2f}；征收率：{rate_percent:.0f}%\n"
-            f"- 不含税销售额 = 含税销售额 ÷ (1 + 征收率)\n"
-            f"- 专票部分不免税；普票部分在免税额度内可免征\n"
+            f"- 计税周期：{scope}；免税额度：¥{result['limit']:,.2f}；本次开票征收率：{rate_percent:.0f}%\n"
+            f"- 不含税销售额 = 1% 部分含税 ÷ 1.01 + 3% 专票部分含税 ÷ 1.03\n"
+            f"- 3% 专票（放弃 1% 减税）按 3% 缴税；1% 专票不免税；1% 普票在免税额度内可免征\n"
             f"- 开票后含税合计：¥{after['total_inclusive']:,.2f}；不含税：¥{after['total_exclusive']:,.2f}\n"
             f"- 增值税：¥{after['vat_payable']:,.2f}；附加税费：¥{after['surtax']:,.2f}\n"
             f"- 本次新增税额：¥{result['delta_total_tax']:,.2f}"

@@ -72,6 +72,43 @@ def _vat_policy_source(params: dict[str, Any]) -> str:
     return "；".join(parts) if parts else "以主管税务机关公布的最新政策为准"
 
 
+def _derive_standard3_inclusive(period: str, total_inclusive: float, special_inclusive: float) -> float:
+    """从发票池识别本期 3% 专票（放弃 1% 减税）的含税金额。
+
+    小规模纳税人就某一笔收入放弃减税、按 3% 开具专票的，该笔按 3% 计算增值税；
+    不能再用默认 1% 估算。仅在调用方未显式传入 ``standard3_inclusive`` 时兜底。
+    """
+    text = str(period or "").strip().upper()
+    if not re.search(r"\d{4}Q[1-4]", text):
+        return 0.0
+    try:
+        from engine.tax_calendar import period_range
+        from ledger.store import table
+
+        start, end = period_range(text)
+        start_text, end_text = start.isoformat(), end.isoformat()
+        rows = [
+            row for row in table("invoices").read()
+            if str(row.get("direction") or "") == "销项"
+            and start_text <= str(row.get("invoice_date") or "") <= end_text
+        ]
+    except Exception:  # noqa: BLE001 - 引擎可在无台账环境独立运行
+        return 0.0
+    total = 0.0
+    for row in rows:
+        try:
+            exclusive = float(row.get("amount_exclusive") or 0)
+            tax = float(row.get("tax_amount") or 0)
+            inclusive = float(row.get("total_inclusive") or 0)
+        except (TypeError, ValueError):
+            continue
+        if abs(exclusive) < 0.005:
+            continue
+        if abs(abs(tax / exclusive) - 0.03) <= 0.003:
+            total += inclusive
+    return round2(min(max(total, 0.0), max(float(total_inclusive or 0), 0.0), max(float(special_inclusive or 0), 0.0)))
+
+
 def calc_vat(
     quarterly_total_inclusive: float,
     special_invoice_inclusive: float = 0.0,
@@ -83,6 +120,7 @@ def calc_vat(
     liutax_discount: float | None = None,
     limit_basis: str = "total",
     city_maintenance_tax_rate: float | None = None,
+    standard3_inclusive: float | None = None,
 ) -> dict[str, Any]:
     """计算季度增值税及附加税费。
 
@@ -92,6 +130,8 @@ def calc_vat(
     special_invoice_inclusive : 其中开具增值税专用发票的含税金额（元），默认 0
     period                    : 所属季度，如 ``2026Q1``，用于政策版本匹配
     levy_rate                 : 覆盖征收率（默认 1%）
+    standard3_inclusive       : 其中按 3% 征收的含税金额（小规模放弃 1% 减税开具的 3% 专票）；
+                                不传时尝试从本期发票池自动识别
     exemption_limit           : 覆盖季度免税额度（默认 300,000 元）
     surtax_rate               : 覆盖附加税费综合率（默认 6%，已含减半）
     liutax_discount           : 覆盖六税两费减半比例（默认 0.5）
@@ -141,8 +181,22 @@ def calc_vat(
         special_inclusive = total_inclusive
 
     divisor = Decimal("1") + levy
-    total_exclusive = (total_inclusive / divisor).quantize(Decimal("0.01"))
-    special_exclusive = (special_inclusive / divisor).quantize(Decimal("0.01"))
+    # 3% 专票（放弃 1% 减税）：单独按 3% 计税，不参与 1% 减征。
+    if standard3_inclusive is None:
+        standard3_inclusive = (
+            _derive_standard3_inclusive(period, total_inclusive, special_inclusive) if period else 0.0
+        )
+    waiver_inclusive = min(max(Decimal(str(round2(standard3_inclusive))), Decimal("0")), total_inclusive)
+    waiver_special_inclusive = min(waiver_inclusive, special_inclusive)
+    normal_total_inclusive = (total_inclusive - waiver_inclusive).quantize(Decimal("0.01"))
+    normal_special_inclusive = (special_inclusive - waiver_special_inclusive).quantize(Decimal("0.01"))
+    waiver_exclusive = (waiver_inclusive / (Decimal("1") + standard_rate)).quantize(Decimal("0.01"))
+    waiver_special_exclusive = (waiver_special_inclusive / (Decimal("1") + standard_rate)).quantize(Decimal("0.01"))
+    normal_total_exclusive = (normal_total_inclusive / divisor).quantize(Decimal("0.01"))
+    normal_special_exclusive = (normal_special_inclusive / divisor).quantize(Decimal("0.01"))
+    normal_ordinary_exclusive = (normal_total_exclusive - normal_special_exclusive).quantize(Decimal("0.01"))
+    total_exclusive = (normal_total_exclusive + waiver_exclusive).quantize(Decimal("0.01"))
+    special_exclusive = (normal_special_exclusive + waiver_special_exclusive).quantize(Decimal("0.01"))
     ordinary_exclusive = (total_exclusive - special_exclusive).quantize(Decimal("0.01"))
 
     # ---- 免税判定 -----------------------------------------------------------
@@ -152,17 +206,20 @@ def calc_vat(
 
     # ---- 应纳税额 -----------------------------------------------------------
     if within_limit:
-        taxable_sales = special_exclusive          # 专票部分不免
-        exempt_sales = ordinary_exclusive          # 普票+未开票免征
+        taxable_normal = normal_special_exclusive       # 1% 专票部分不免
+        exempt_sales = normal_ordinary_exclusive        # 1% 普票+未开票免征
     else:
-        taxable_sales = total_exclusive
+        taxable_normal = normal_total_exclusive         # 超过额度：1% 部分全部应征
         exempt_sales = Decimal("0.00")
 
-    vat_payable = (taxable_sales * levy).quantize(Decimal("0.01"))
-    vat_at_standard = (taxable_sales * standard_rate).quantize(Decimal("0.01"))
+    vat_normal = (taxable_normal * levy).quantize(Decimal("0.01"))
+    vat_waiver = (waiver_exclusive * standard_rate).quantize(Decimal("0.01"))
+    vat_payable = (vat_normal + vat_waiver).quantize(Decimal("0.01"))
+    vat_at_standard = ((taxable_normal * standard_rate) + vat_waiver).quantize(Decimal("0.01"))
     vat_reduction = (vat_at_standard - vat_payable).quantize(Decimal("0.01"))
     if vat_reduction < 0:
         vat_reduction = Decimal("0.00")
+    taxable_sales = (taxable_normal + waiver_exclusive).quantize(Decimal("0.01"))
 
     # 展示口径：按 1% 计算的减免额（与规范文档示例一致）
     vat_exempt = (exempt_sales * levy).quantize(Decimal("0.01"))
@@ -204,6 +261,25 @@ def calc_vat(
     # ---- 解释文本 -----------------------------------------------------------
     if total_inclusive == 0:
         note = "本期无销售额，可进行增值税零申报（零申报也需按期提交）。"
+    elif waiver_inclusive > 0:
+        parts: list[str] = []
+        if normal_total_inclusive > 0:
+            if within_limit:
+                parts.append(
+                    f"1% 征收率部分：不含税 {yuan(normal_total_exclusive)} 元 ≤ 免税额度 {yuan(limit)} 元，"
+                    f"其中 1% 专票 {yuan(normal_special_exclusive)} 元应缴增值税 {yuan(vat_normal)} 元，"
+                    f"1% 普票+未开票免征增值税 {yuan(vat_exempt)} 元"
+                )
+            else:
+                parts.append(
+                    f"1% 征收率部分：不含税 {yuan(normal_total_exclusive)} 元，超过免税额度，"
+                    f"应缴增值税 {yuan(vat_normal)} 元"
+                )
+        parts.append(
+            f"3% 专票（已放弃 1% 减税）含税 {yuan(waiver_inclusive)} 元，不含税 {yuan(waiver_exclusive)} 元，"
+            f"按 3% 缴纳增值税 {yuan(vat_waiver)} 元，不适用 1% 减征"
+        )
+        note = "；".join(parts) + "。"
     elif within_limit and vat_payable == 0:
         note = (
             f"{basis_label}不含税 {yuan(exempt_sales)} 元 ≤ 免税额度 {yuan(limit)} 元，"
@@ -245,6 +321,10 @@ def calc_vat(
         "vat_at_standard": round2(vat_at_standard),
         "vat_reduction": round2(vat_reduction),
         "vat_exempt_at_standard": round2(vat_exempt_at_standard),
+        "standard3_inclusive": round2(waiver_inclusive),
+        "standard3_exclusive": round2(waiver_exclusive),
+        "standard3_tax": round2(vat_waiver),
+        "normal_taxable_exclusive": round2(taxable_normal),
         "surtax_full": round2(surtax_full),
         "surtax_discount": round2(surtax_discount),
         "surtax_rate": round2(effective_surtax_rate * 100) / 100,
@@ -287,6 +367,8 @@ def calc_vat(
             {"label": "其中：普票+未开票不含税", "value": round2(ordinary_exclusive)},
             {"label": "应缴增值税", "value": round2(vat_payable)},
             {"label": "减免增值税", "value": round2(vat_exempt)},
+            {"label": "其中：3%专票（放弃减税）含税", "value": round2(waiver_inclusive)},
+            {"label": "其中：3%专票增值税", "value": round2(vat_waiver)},
             {"label": "应缴附加税费", "value": round2(surtax)},
             {"label": "合计应纳税费", "value": round2(total_tax)},
         ],

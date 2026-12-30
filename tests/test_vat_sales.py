@@ -77,3 +77,21 @@ def test_line2_only_includes_agent_issued_special_invoices():
     main = next(section for section in bundle["sections"] if "主表" in section["title"])
     lines = {str(line["line_no"]): line["value"] for line in main["lines"]}
     assert lines["2"] == pytest.approx(20000.0)
+
+
+def test_vat_return_3pct_special_uses_3_percent_and_no_reduction():
+    """Q1 全部为 3% 专票（放弃 1% 减税）：销售额 451,060 → 增值税 13,137.67，减征额 0。"""
+    _invoice(
+        invoice_no="3PCT-RETURN-001", invoice_date="2026-02-25",
+        total_inclusive=451060.0, amount_exclusive=437922.33, tax_amount=13137.67,
+    )
+    bundle = vat_return.build_vat_return("2026Q1")
+    assert bundle["data"]["income_totals"]["standard3_inclusive"] == 451060.0
+    assert bundle["totals"]["total_inclusive"] == 451060.0
+    assert bundle["totals"]["total_exclusive"] == 437922.33
+    assert bundle["totals"]["line_18"] == 13137.67
+    assert bundle["totals"]["line_22"] == 0.0
+    assert bundle["totals"]["line_24"] == 13137.67
+    assert bundle["totals"]["surtax"] == 788.26
+    assert bundle["totals"]["total_tax"] == 13925.93
+    assert any("3% 专票" in warning for warning in bundle["warnings"])

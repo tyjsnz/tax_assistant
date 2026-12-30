@@ -74,8 +74,8 @@ def _normalize_income_totals(period: str, income_totals: dict[str, Any] | None) 
         raise ValueError("销售额不能为负数")
     if special_inclusive > total_inclusive:
         special_inclusive = total_inclusive
-    total_exclusive = round2(total_inclusive / 1.01)
-    special_exclusive = round2(special_inclusive / 1.01)
+    standard3_inclusive = min(max(round2(income_totals.get("standard3_inclusive") or 0), 0.0), total_inclusive)
+    total_exclusive, special_exclusive = vat_sales._split_exclusive(total_inclusive, special_inclusive, standard3_inclusive)
     by_invoice_type = income_totals.get("by_invoice_type") or {}
     data = {
         "period": period,
@@ -83,6 +83,8 @@ def _normalize_income_totals(period: str, income_totals: dict[str, Any] | None) 
         "end": income_totals.get("end") or quarter_range(period)[1].isoformat(),
         "total_inclusive": total_inclusive,
         "special_inclusive": special_inclusive,
+        "standard3_inclusive": standard3_inclusive,
+        "standard3_exclusive": round2(standard3_inclusive / 1.03),
         "special_agent_inclusive": 0.0,
         "special_agent_exclusive": 0.0,
         "ordinary_inclusive": round2(total_inclusive - special_inclusive),
@@ -115,6 +117,8 @@ def _compute(period: Any, income_totals: dict[str, Any] | None = None) -> dict[s
         data["raw_special_inclusive"] = raw_special
         data["total_inclusive"] = max(raw_total, 0.0)
         data["special_inclusive"] = min(max(raw_special, 0.0), data["total_inclusive"])
+        data["standard3_inclusive"] = 0.0
+        data["standard3_exclusive"] = 0.0
         data["total_exclusive"] = round2(data["total_inclusive"] / 1.01)
         data["special_exclusive"] = round2(data["special_inclusive"] / 1.01)
         data["ordinary_inclusive"] = round2(data["total_inclusive"] - data["special_inclusive"])
@@ -125,7 +129,10 @@ def _compute(period: Any, income_totals: dict[str, Any] | None = None) -> dict[s
             key: {**bucket, "inclusive": 0.0, "exclusive": 0.0}
             for key, bucket in (data.get("by_invoice_type") or {}).items()
         }
-    calc = calc_vat(data["total_inclusive"], data["special_inclusive"], period=quarter)
+    calc = calc_vat(
+        data["total_inclusive"], data["special_inclusive"], period=quarter,
+        standard3_inclusive=data.get("standard3_inclusive", 0.0),
+    )
     return {
         "period": quarter,
         "period_label": period_label(quarter),
@@ -229,8 +236,8 @@ def _main_lines(computed: dict[str, Any]) -> list[dict[str, Any]]:
             "22",
             "应纳税额减征额",
             calc["return_lines"]["line_22_reduction"],
-            "第 1 栏 × 2%（3% 减按 1% 征收）",
-            "小规模纳税人 3% 征收率减按 1% 形成的减征额",
+            "第 1 栏中按 1% 征收部分 × 2%（3% 减按 1%）；3% 专票（放弃减税）不参与减征",
+            "小规模纳税人 3% 征收率减按 1% 形成的减征额；按 3% 开专票的已放弃该笔减税",
         ),
         _line(
             "24",

@@ -23,6 +23,27 @@ def _is_special(invoice_type: Any) -> bool:
     return "专" in str(invoice_type or "")
 
 
+def _is_standard3(row: dict[str, Any]) -> bool:
+    """3% 专票（放弃 1% 减税）或 3% 普票：票面税额/不含税 ≈ 3%。"""
+    try:
+        exclusive = float(row.get("amount_exclusive", row.get("exclusive_amount", 0)) or 0)
+        tax = float(row.get("tax_amount", row.get("vat_amount", 0)) or 0)
+    except (TypeError, ValueError):
+        return False
+    if abs(exclusive) < 0.005:
+        return False
+    return abs(abs(tax / exclusive) - 0.03) <= 0.003
+
+
+def _split_exclusive(total_inclusive: float, special_inclusive: float, standard3_inclusive: float) -> tuple[float, float]:
+    """按 3% 专票/1% 其他拆分不含税金额，供展示与对账。"""
+    std3 = min(max(round2(standard3_inclusive), 0.0), max(round2(total_inclusive), 0.0))
+    total_excl = round2(max(total_inclusive - std3, 0.0) / 1.01 + std3 / 1.03)
+    std3_special = min(std3, max(special_inclusive, 0.0))
+    special_excl = round2(max(special_inclusive - std3_special, 0.0) / 1.01 + std3_special / 1.03)
+    return total_excl, special_excl
+
+
 def _empty_bucket() -> dict[str, Any]:
     return {"inclusive": 0.0, "exclusive": 0.0, "count": 0}
 
@@ -50,6 +71,17 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
 
     if not all_sales:
         data = dict(income_ledger.period_totals(period))
+        try:
+            ledger_rows = income_ledger.list_income(start=start, end=end)
+            std3_ledger = round2(sum(float(r.get("inclusive_amount") or 0) for r in ledger_rows if _is_standard3(r)))
+        except Exception:  # noqa: BLE001
+            std3_ledger = 0.0
+        data["standard3_inclusive"] = min(max(std3_ledger, 0.0), max(float(data.get("total_inclusive") or 0), 0.0))
+        data["standard3_exclusive"] = round2(data["standard3_inclusive"] / 1.03)
+        data["total_exclusive"], data["special_exclusive"] = _split_exclusive(
+            float(data.get("total_inclusive") or 0), float(data.get("special_inclusive") or 0), data["standard3_inclusive"]
+        )
+        data["ordinary_exclusive"] = round2(data["total_exclusive"] - data["special_exclusive"])
         data["source"] = "ledger"
         data["special_agent_inclusive"] = 0.0
         data["special_agent_exclusive"] = 0.0
@@ -109,6 +141,7 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
     buckets = {"专票": _empty_bucket(), "普票": _empty_bucket(), "未开票": _empty_bucket()}
     total_inclusive = 0.0
     special_inclusive = 0.0
+    standard3_inclusive = 0.0
     count = 0
 
     def add(inclusive: float, kind: str) -> None:
@@ -130,6 +163,8 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
         inclusive = float(row.get("total_inclusive") or 0)
         kind = "专票" if _is_special(row.get("invoice_type")) else "普票"
         add(inclusive, kind)
+        if _is_standard3(row):
+            standard3_inclusive = round2(standard3_inclusive + inclusive)
         invoice_total = round2(invoice_total + inclusive)
         if kind == "专票":
             invoice_special = round2(invoice_special + inclusive)
@@ -143,16 +178,22 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
         kind = "专票" if str(row.get("invoice_type") or "") == "专票" else "未开票"
         # 收入台账中未匹配发票号的专票，按专票计入（并提示核对）
         add(inclusive, kind)
+        if _is_standard3(row):
+            standard3_inclusive = round2(standard3_inclusive + inclusive)
         uninvoiced_total = round2(uninvoiced_total + inclusive)
 
-    total_exclusive = _exclusive(total_inclusive)
-    special_exclusive = _exclusive(special_inclusive)
     ordinary_inclusive = round2(total_inclusive - special_inclusive)
+    standard3_inclusive = min(max(round2(standard3_inclusive), 0.0), max(total_inclusive, 0.0), max(special_inclusive, 0.0))
+    total_exclusive, special_exclusive = _split_exclusive(total_inclusive, special_inclusive, standard3_inclusive)
     ordinary_exclusive = round2(total_exclusive - special_exclusive)
 
     warnings: list[str] = []
     if not counted and not uninvoiced:
         warnings.append("本期没有销项发票和未开票收入，将生成零申报；请确认是否真的没有应税销售。")
+    if standard3_inclusive > 0:
+        warnings.append(
+            f"本期含 3% 专票（放弃 1% 减税）含税 {standard3_inclusive:.2f} 元；该部分按 3% 计算增值税，不适用 1% 减征。"
+        )
     ledger_matched_total = round2(sum(float(r.get("inclusive_amount") or 0) for r in ledger_matched))
     if ledger_matched and abs(ledger_matched_total - invoice_total) > 0.01:
         warnings.append(
@@ -190,6 +231,8 @@ def collect_sales_totals(period: str) -> dict[str, Any]:
         "total_inclusive": total_inclusive,
         "special_inclusive": special_inclusive,
         "ordinary_inclusive": ordinary_inclusive,
+        "standard3_inclusive": standard3_inclusive,
+        "standard3_exclusive": round2(standard3_inclusive / 1.03),
         "total_exclusive": total_exclusive,
         "special_exclusive": special_exclusive,
         "ordinary_exclusive": ordinary_exclusive,
