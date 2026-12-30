@@ -470,16 +470,17 @@ def test_detect_intent_llm_failure_falls_back(monkeypatch):
 def test_tool_specs_and_names():
     specs = tool_specs()
     assert [spec["function"]["name"] for spec in specs] == TOOL_NAMES
-    assert len(TOOL_NAMES) == 17
+    assert len(TOOL_NAMES) == 18
     assert "calc_iit" in TOOL_NAMES
     assert "calc_cit_settlement" in TOOL_NAMES
     assert "calc_disability_fund" in TOOL_NAMES
     assert "payroll_correction" in TOOL_NAMES
+    assert "query_company_summary" in TOOL_NAMES
     for spec in specs:
         assert spec["type"] == "function"
         assert spec["function"]["description"]
         assert spec["function"]["parameters"]["type"] == "object"
-    assert len(describe_tools()) == 17
+    assert len(describe_tools()) == 18
 
 
 def test_call_tool_unknown_and_missing_params():
@@ -1117,3 +1118,100 @@ def test_run_turn_requires_ai_consent(monkeypatch):
     assert result["used_llm"] is False
     assert "授权" in result["error"]
     assert fake.calls == 0
+
+
+# =============================================================================
+# 跨公司经营数据查询（v1.70.0）
+# =============================================================================
+def _setup_two_companies_with_profit():
+    """创建甲/乙两家公司；甲有收入 10,100（不含税 10,000）和费用 3,000，利润 7,000；当前激活乙。"""
+    from datetime import date
+
+    import workspace
+    from ledger import expense_ledger, income_ledger
+
+    year = date.today().year
+    a = workspace.add_company(
+        {"name": "测试甲科技有限公司", "short_name": "甲科技", "region_id": "yunnan-kunming-urban"},
+        activate_new=True,
+    )
+    income_ledger.add_income(
+        f"{year}-05-15", "测试客户", 10100, exclusive_amount=10000, vat_amount=100,
+        invoice_no="CROSS-A-001", invoice_type="普票",
+    )
+    expense_ledger.add_expense(f"{year}-05-20", "房租", 3000, category="房租")
+    b = workspace.add_company(
+        {"name": "测试乙科技有限公司", "short_name": "乙科技", "region_id": "yunnan-kunming-urban"},
+        activate_new=True,
+    )
+    return a, b
+
+
+def test_query_data_intent_for_named_company():
+    routed = intent_router.route("帮我查霖尚今年的利润有多少")
+    # 测试环境没有“霖尚”公司：这里只验证意图/工具/期间；公司识别在真实账套/下面测试。
+    assert routed["intent"] == "query_data"
+    assert routed["tool"] == "query_company_summary"
+    assert routed["arguments"]["period"] == "本年"
+    assert intent_router.detect_intent("帮我查一下发票")["intent"] != "query_data"
+
+
+def test_local_reply_queries_other_company_profit_by_short_name():
+    import workspace
+
+    a, b = _setup_two_companies_with_profit()
+    result = orchestrator.local_reply("帮我查甲科技今年的利润有多少")
+    assert result["intent"] == "query_data"
+    assert result["used_llm"] is False
+    assert "甲科技" in result["reply"]
+    assert "7,000.00" in result["reply"]
+    assert "10,000.00" in result["reply"]
+    assert "3,000.00" in result["reply"]
+    assert workspace.active_company_id() == b["id"], "查询其他公司后不应切换当前公司"
+    assert result["tool_calls"][0]["name"] == "query_company_summary"
+
+
+def test_run_turn_named_company_query_is_local_not_refused(monkeypatch):
+    """即使配置了 DeepSeek 并开启数据授权，点名其他公司的经营查询也本地只读返回，不拒绝。"""
+    import config
+    import workspace
+
+    a, b = _setup_two_companies_with_profit()
+
+    class FailClient:
+        configured = True
+
+        def chat(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            raise AssertionError("query_data 不应调用外部模型")
+
+    monkeypatch.setattr(orchestrator, "get_client", lambda **kwargs: FailClient())
+    monkeypatch.setattr(config, "is_ai_context_consent", lambda: True)
+    result = orchestrator.run_turn("帮我查甲科技今年的利润有多少")
+    assert result["intent"] == "query_data"
+    assert result["used_llm"] is False
+    assert "7,000.00" in result["reply"]
+    assert "不是本助手" not in result["reply"]
+    assert workspace.active_company_id() == b["id"]
+
+
+def test_query_unknown_company_does_not_return_current_company_data():
+    _setup_two_companies_with_profit()
+    result = orchestrator.local_reply("帮我查不存在公司今年的利润有多少")
+    assert result["intent"] == "query_data"
+    assert result["tool_calls"] and result["tool_calls"][0]["result"]["ok"] is False
+    assert "7,000.00" not in result["reply"]
+    assert "未找到公司账套" in result["reply"]
+
+
+def test_query_ledger_company_param_is_readonly():
+    from datetime import date
+
+    import workspace
+
+    a, b = _setup_two_companies_with_profit()
+    period = f"{date.today().year}Q2"
+    result = tools.call_tool("query_ledger", {"kind": "income", "period": period, "company": "甲科技"})
+    assert result["ok"] is True
+    assert result["data"]["company_name"] == "测试甲科技有限公司"
+    assert "10,100.00" in result["display"]
+    assert workspace.active_company_id() == b["id"]

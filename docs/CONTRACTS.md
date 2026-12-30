@@ -523,7 +523,8 @@ def describe_tools() -> list[dict]       # 供 UI 展示：名称/用途/参数
 | `calc_stamp_tax` | 印花税 | period |
 | `add_income` | 记一笔收入 | client, inclusive_amount, invoice_type, category, date, description |
 | `add_expense` | 记一笔费用 | description, amount, category, is_rd_related, date |
-| `query_ledger` | 台账汇总 | period, kind(income/expense/rd/contracts) |
+| `query_ledger` | 台账汇总（可传 company 只读查其他公司） | period, kind(income/expense/rd/contracts), company(可选) |
+| `query_company_summary` | 只读查询公司收入/费用/经营利润（可点名其他公司） | company(可选), period(本年/本季度/本月/2026/2026Q1) |
 | `build_filing` | 生成申报表 | form_id, period |
 | `check_filing` | 申报核对（文本/截图字段） | period, fields 或 text |
 | `get_filing_calendar` | 申报日历 | days |

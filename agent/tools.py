@@ -1,4 +1,4 @@
-"""Agent 工具集：供 DeepSeek function calling 调用的 15 个固定工具。
+"""Agent 工具集：供 DeepSeek function calling 调用的固定工具。
 
 核心原则
 --------
@@ -23,7 +23,7 @@ from engine.money import pct, round2, yuan
 
 DISCLAIMER = config.DISCLAIMER
 
-#: 15 个固定工具名称
+#: 固定工具名称
 TOOL_NAMES: list[str] = [
     "calc_vat",
     "calc_corp_tax",
@@ -37,6 +37,7 @@ TOOL_NAMES: list[str] = [
     "add_income",
     "add_expense",
     "query_ledger",
+    "query_company_summary",
     "build_filing",
     "check_filing",
     "get_filing_calendar",
@@ -1031,7 +1032,7 @@ def _ledger_rd_summary(period: str) -> dict[str, Any]:
         }
 
 
-def _tool_query_ledger(args: dict[str, Any]) -> dict[str, Any]:
+def _tool_query_ledger_body(args: dict[str, Any]) -> dict[str, Any]:
     kind = str(args.get("kind") or "income").strip().lower()
     mapping = {
         "income": ("income", "收入台账"),
@@ -1099,6 +1100,123 @@ def _tool_query_ledger(args: dict[str, Any]) -> dict[str, Any]:
     lines.append(DISCLAIMER)
     data["disclaimer"] = DISCLAIMER
     return _ok(data, "\n".join(lines))
+
+
+def _resolve_query_company(args: dict[str, Any]) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """解析 company 参数；返回 (公司, 错误结果)。"""
+    from agent.company_scope import company_choices, resolve_company
+
+    raw = str(args.get("company") or "").strip()
+    company = resolve_company(raw) if raw else resolve_company("")
+    if company is None:
+        names = "、".join(
+            f"{row.get('name')}（简称 {row.get('short_name') or '—'}）" for row in company_choices()
+        ) or "暂无公司记录"
+        return None, _err(
+            f"未找到公司账套「{raw}」。系统内现有：{names}。请用公司全称或简称，如「霖尚」「云睿」。"
+        )
+    return company, None
+
+
+def _query_summary_period(args: dict[str, Any]) -> tuple[str, str, str, str]:
+    """返回 (period_key, start, end, label)；支持本年/本季度/本月/年度/季度/月份。"""
+    raw = str(args.get("period") or "本年").strip()
+    if raw in ("本年", "本季度", "本月"):
+        from management import analysis
+
+        start, end = analysis.range_bounds(raw)
+        label = {"本年": f"{start[:4]} 年（全年）", "本季度": f"{start[:4]} 年第 {(int(start[5:7]) - 1) // 3 + 1} 季度", "本月": f"{start[:4]} 年 {int(start[5:7])} 月"}[raw]
+        return raw, start, end, label
+    match = re.fullmatch(r"(\d{4})\s*(?:年度?)?", raw)
+    if match:
+        year = match.group(1)
+        return year, f"{year}-01-01", f"{year}-12-31", f"{year} 年（全年）"
+    normalized = _period({"period": raw})
+    start, end = engine.period_range(normalized)
+    return normalized, start.isoformat(), end.isoformat(), _period_label(normalized)
+
+
+def _tool_query_company_summary(args: dict[str, Any]) -> dict[str, Any]:
+    """只读查询某公司某期间的收入/费用/经营利润（不切换当前公司）。"""
+    from agent.company_scope import company_data_scope
+    from ledger import expense_ledger, income_ledger
+
+    company, error = _resolve_query_company(args)
+    if error is not None:
+        return error
+    try:
+        period_key, start, end, label = _query_summary_period(args)
+    except Exception as exc:  # noqa: BLE001
+        return _err(f"查询期间不正确：{exc}。请使用本年、本季度、本月、2026 或 2026Q1。")
+    try:
+        with company_data_scope(company):
+            income_rows = income_ledger.list_income(start=start, end=end)
+            expense_rows = expense_ledger.list_expenses(start=start, end=end)
+    except Exception as exc:  # noqa: BLE001
+        return _err(f"读取 {company.get('name')} 的台账失败：{exc}")
+    revenue = round2(sum(float(row.get("exclusive_amount") or 0) for row in income_rows))
+    revenue_inclusive = round2(sum(float(row.get("inclusive_amount") or 0) for row in income_rows))
+    expense_total = round2(sum(float(row.get("amount") or 0) for row in expense_rows))
+    salary = round2(sum(float(row.get("amount") or 0) for row in expense_rows if str(row.get("category") or "") == "工资"))
+    other_expense = round2(expense_total - salary)
+    profit = round2(revenue - expense_total)
+    name = str(company.get("name") or "")
+    short_name = str(company.get("short_name") or "")
+    data = {
+        "company_id": str(company.get("id") or ""),
+        "company_name": name,
+        "company_short_name": short_name,
+        "period": period_key,
+        "period_label": label,
+        "start": start,
+        "end": end,
+        "revenue": revenue,
+        "revenue_inclusive": revenue_inclusive,
+        "expense": expense_total,
+        "salary": salary,
+        "other_expense": other_expense,
+        "profit": profit,
+        "income_count": len(income_rows),
+        "expense_count": len(expense_rows),
+        "source": "已入账台账（只读快照）",
+        "disclaimer": DISCLAIMER,
+    }
+    lines = [
+        f"【{name}{('（简称：' + short_name + '）') if short_name else ''} · {label}】",
+        f"- 不含税收入：¥{yuan(revenue)}（含税开票/收款 ¥{yuan(revenue_inclusive)}，{len(income_rows)} 笔）",
+        f"- 费用合计：¥{yuan(expense_total)}（{len(expense_rows)} 笔）",
+        f"  · 其中工资：¥{yuan(salary)}；发票及其他费用：¥{yuan(other_expense)}",
+        f"- **经营利润：¥{yuan(profit)}**",
+        "",
+        "数据来源：系统内已入账台账（收入按不含税、费用按含税），管理口径；"
+        "不等于企业所得税应纳税所得额，也不代表已完成申报。",
+        DISCLAIMER,
+    ]
+    if not income_rows and not expense_rows:
+        lines.insert(-2, "⚠️ 该期间暂无已入账收入/费用记录，请确认是否已记账。")
+    return _ok(data, "\n".join(lines))
+
+
+def _tool_query_ledger(args: dict[str, Any]) -> dict[str, Any]:
+    """查询台账；可指定其他公司（只读），不切换当前公司。"""
+    from agent.company_scope import company_data_scope
+
+    raw_company = str(args.get("company") or "").strip()
+    if not raw_company:
+        return _tool_query_ledger_body(args)
+    company, error = _resolve_query_company(args)
+    if error is not None:
+        return error
+    with company_data_scope(company):
+        result = _tool_query_ledger_body(args)
+    if result.get("ok"):
+        display = str(result.get("display") or "")
+        result["display"] = f"【{company.get('name')}（只读查询）】\n{display}"
+        data = result.get("data")
+        if isinstance(data, dict):
+            data["company_id"] = str(company.get("id") or "")
+            data["company_name"] = str(company.get("name") or "")
+    return result
 
 
 # =============================================================================
@@ -1519,8 +1637,20 @@ _TOOL_DEFS: list[dict[str, Any]] = [
             {
                 "kind": {"type": "string", "enum": ["income", "expense", "rd", "contracts"], "description": "台账类型"},
                 "period": _PERIOD,
+                "company": {"type": "string", "description": "可选：公司全称/简称/编号（如 霖尚、云睿）；缺省当前公司。查询其他公司为只读，不会切换当前公司。"},
             },
             ["kind"],
+        ),
+    },
+    {
+        "name": "query_company_summary",
+        "description": "只读查询某公司某期间（本年/本季度/本月/2026Q1 等）的已入账收入、费用、经营利润。用户点名其他公司（如 霖尚、云睿）时使用；不会切换当前公司、不会修改数据。",
+        "parameters": _schema(
+            {
+                "company": {"type": "string", "description": "公司全称/简称/编号；缺省当前公司"},
+                "period": {"type": "string", "description": "本年 / 本季度 / 本月 / 2026 / 2026Q1 / 2026-11；缺省本年"},
+            },
+            [],
         ),
     },
     {
@@ -1608,6 +1738,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "add_income": _tool_add_income,
     "add_expense": _tool_add_expense,
     "query_ledger": _tool_query_ledger,
+    "query_company_summary": _tool_query_company_summary,
     "build_filing": _tool_build_filing,
     "check_filing": _tool_check_filing,
     "get_filing_calendar": _tool_get_filing_calendar,

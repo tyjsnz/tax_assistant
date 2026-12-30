@@ -157,6 +157,22 @@ def build_context() -> str:
 
     if consent:
         try:
+            from agent.company_scope import company_choices
+
+            company_rows = company_choices()
+            if company_rows:
+                parts.append(
+                    "【系统内账套列表】"
+                    + "；".join(
+                        f"{row.get('name')}（简称 {row.get('short_name') or '—'}，ID {row.get('id')}）"
+                        for row in company_rows
+                    )
+                    + "。用户点名其他公司查询收入/费用/利润时，调用 query_company_summary 的 company 参数（只读，不会切换当前公司）；"
+                    "不要因为不是当前公司而拒绝。"
+                )
+        except Exception:  # noqa: BLE001
+            pass
+        try:
             ledger_lines, _ = _ledger_snapshot()
             if ledger_lines:
                 parts.append("【本季度台账摘要】\n" + "\n".join(ledger_lines))
@@ -392,6 +408,17 @@ def _cit_settlement_reply(data: dict[str, Any]) -> str:
 def _compose_local(intent: str, text: str, route: dict[str, Any], result: dict[str, Any] | None) -> str:
     """根据意图与工具结果组织本地中文回复。"""
     arguments = route.get("arguments") or {}
+
+    if intent == "query_data":
+        if result and result.get("ok"):
+            return str(result.get("display") or "")
+        error = str((result or {}).get("error") or "")
+        return (
+            "没有查到对应的经营数据。"
+            + (f"原因：{error}\n" if error else "")
+            + "请提供公司简称（如 霖尚、云睿）和期间（本年/本季度/本月）；"
+            "系统内现有公司可在侧边栏「当前公司」查看。"
+        )
 
     if intent == "calc_vat":
         if result and result.get("ok"):
@@ -745,6 +772,15 @@ def run_turn(
         return fallback
 
     intent_info = intent_router.detect_intent(text)
+
+    # 经营数据查询：本地只读、确定性返回，不发送任何数据给外部模型，也不因“其他公司”拒绝。
+    if intent_info["intent"] == "query_data":
+        local = local_reply(text)
+        local["intent"] = "query_data"
+        local["used_llm"] = False
+        local["error"] = None
+        return local
+
     client: DeepSeekClient = get_client(api_key=api_key, model=model)
 
     # ---- 无 Key：直接本地确定性回复 --------------------------------------
@@ -847,7 +883,7 @@ def run_turn(
 LOCAL_FIRST_INTENTS = {
     "calc_vat", "calc_corp_tax", "calc_cit_prepay", "cit_settlement", "calc_rd",
     "calc_stamp_tax", "iit", "payroll_correction", "filing_check", "calendar", "journal",
-    "income", "expense",
+    "income", "expense", "query_data",
 }
 
 #: 写台账指令：必须每次执行，绝不能用旧缓存“回答”，否则会漏记/错记

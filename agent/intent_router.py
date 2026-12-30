@@ -40,6 +40,7 @@ INTENTS: dict[str, str] = {
     "policy": "政策咨询",
     "filing_check": "申报表核对",
     "calendar": "申报日历 / 截止日提醒",
+    "query_data": "查询公司经营数据（收入/费用/利润）",
     "red_bill": "红利账单（减免明细）解读",
     "chat": "闲聊或其他",
 }
@@ -67,6 +68,14 @@ _RULES: list[tuple[str, list[str], list[str]]] = [
         [r"申报日历", r"什么时候(?:报|申报|交)", r"要报(?:什么|哪些)", r"报什么", r"有什么(?:要|需要)?报",
          r"截止(?:日|日期|时间)", r"(?:下|这个|本|下个)月.{0,6}报", r"逾期", r"申报期"],
         ["申报日历", "截止", "申报期", "提醒", "要报", "报税"],
+    ),
+    (
+        "query_data",
+        [r"(?:帮我)?查(?:询|一下|查|看)?[^，。？?]{0,24}(?:利润|经营情况|经营成果|收入|费用|营收|营业额)",
+         r"(?:看看|看下|看一下|帮我看看)[^，。？?]{0,24}(?:利润|经营情况|收入|费用|营收|营业额)",
+         r"(?:今年|本年|全年|本季度|本月|这个季度|这个月|20\d{2}年?)[^，。？?]{0,16}(?:利润|营收|营业额|经营情况)[^，。？?]{0,8}(?:多少|怎么样|情况|是|有|赚|亏)",
+         r"(?:利润|营收|营业额|经营情况)[^，。？?]{0,8}(?:是多少|有多少|多少|怎么样|情况)"],
+        ["经营利润", "净利润", "营收", "营业额", "经营情况"],
     ),
     (
         "journal",
@@ -945,6 +954,34 @@ def _cit_settlement_arguments(text: str, entities: dict[str, Any]) -> dict[str, 
     return args
 
 
+def _query_period(text: str) -> str:
+    """把利润/经营数据查询的自然语言期间映射为工具可接受的期间。"""
+    raw = str(text or "").translate(_FULLWIDTH)
+    if re.search(r"(?:本|这个|当前|当|该)\s*月", raw):
+        return "本月"
+    if re.search(r"(?:本|这个|当前|当|该)\s*季度", raw):
+        return "本季度"
+    if re.search(r"今年|本年|全年|本年度|今年度", raw):
+        current_year = date.today().year
+        match = re.search(r"(20\d{2})\s*年", raw)
+        return f"{match.group(1)}" if match and match.group(1) != str(current_year) else "本年"
+    if re.search(r"本季度|这个季度", raw):
+        return "本季度"
+    period = extract_period(raw)
+    if period:
+        if re.fullmatch(r"20\d{2}", period):
+            current_year = date.today().year
+            return "本年" if period == str(current_year) else period
+        current_quarter = engine.current_quarter(_today())
+        current_month = engine.current_month(_today())
+        if period == current_quarter:
+            return "本季度"
+        if period == current_month:
+            return "本月"
+        return period
+    return "本年"
+
+
 def route(text: str) -> dict[str, Any]:
     """把用户输入路由到具体工具，返回 ``{"intent", "tool", "arguments", "reply_hint"}``。
 
@@ -1082,6 +1119,27 @@ def route(text: str) -> dict[str, Any]:
 
     elif intent == "red_bill":
         reply_hint = "解读红利账单（减免明细）：拆分为增值税免税/1%减征、六税两费减半、企业所得税小微优惠等。"
+
+    elif intent == "query_data":
+        tool = "query_company_summary"
+        try:
+            from agent.company_scope import resolve_company
+
+            company = resolve_company(text or "")
+            if company:
+                arguments["company"] = str(company.get("name") or company.get("id") or "")
+            else:
+                # 用户点名了未匹配到账套的公司（如“XX公司”）：不要误查到当前公司，交给工具报错列出可选公司。
+                client = str(entities.get("client") or "").strip()
+                if client and any(word in client for word in ("公司", "科技", "集团", "工作室", "事务所", "中心", "商行", "经营部")):
+                    arguments["company"] = client
+        except Exception:  # noqa: BLE001
+            pass
+        arguments["period"] = _query_period(text or "")
+        reply_hint = (
+            "调用 query_company_summary 只读查询用户点名公司/当前公司的已入账收入、费用、经营利润；"
+            "使用工具返回的具体金额回答，不要因为用户提到其他公司而拒绝，也不要声称只能查当前公司。"
+        )
 
     elif intent == "journal":
         reply_hint = "生成会计分录：借银行存款/应收账款，贷主营业务收入 + 应交税费—应交增值税。"
