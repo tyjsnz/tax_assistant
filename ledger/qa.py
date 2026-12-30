@@ -58,6 +58,8 @@ def find_cached(
         for row in store.table(TABLE).read()
         if str(row.get("normalized") or "") == normalized
         and _is_positive(row)
+        and "DSML" not in str(row.get("answer") or "")
+        and "<details" not in str(row.get("answer") or "")
         and str(row.get("policy_version") or "") == version
         and str(row.get("created_at") or "") >= cutoff
     ]

@@ -437,6 +437,13 @@ class DeepSeekClient:
             content = "".join(
                 str(part.get("text") or "") for part in content if isinstance(part, dict)
             )
+        # v1.70.2：部分 DeepSeek 模型/通道会把工具调用写成正文里的 DSML 标记，
+        # 甚至把思考过程包在 <details> 里。这里统一解析并清理，既执行工具又不漏出原文。
+        from agent.dsml import parse_model_content
+
+        visible_content, dsml_reasoning, dsml_calls = parse_model_content(str(content or ""))
+        content = visible_content
+        reasoning_text = str(message.get("reasoning_content") or "") or dsml_reasoning
         tool_calls: list[dict[str, Any]] = []
         for call in message.get("tool_calls") or []:
             function = call.get("function") or {}
@@ -457,10 +464,13 @@ class DeepSeekClient:
                     "arguments": arguments,
                 }
             )
+        if not tool_calls and dsml_calls:
+            tool_calls = dsml_calls
+            warnings.append("检测到 DeepSeek DSML 文本工具调用，已自动解析并执行。")
 
         return {
             "content": str(content or ""),
-            "reasoning_content": str(message.get("reasoning_content") or ""),
+            "reasoning_content": str(reasoning_text or ""),
             "tool_calls": tool_calls,
             "usage": data.get("usage") or {},
             "model": str(data.get("model") or self.model),

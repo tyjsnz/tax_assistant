@@ -409,6 +409,17 @@ def _compose_local(intent: str, text: str, route: dict[str, Any], result: dict[s
     """根据意图与工具结果组织本地中文回复。"""
     arguments = route.get("arguments") or {}
 
+    if intent == "calc_cit_loss":
+        if result and result.get("ok"):
+            return str(result.get("display") or "")
+        error = str((result or {}).get("error") or "")
+        return (
+            "企业所得税弥补亏损测算暂时失败。"
+            + (f"原因：{error}\n" if error else "")
+            + "请确认已录入年度利润、以前年度亏损台账或已归档 2025 年度申报表；也可以直接说"
+            "「2026 年利润 77836.62，以前年度亏损 379574.78，要交多少企业所得税」。"
+        )
+
     if intent == "query_data":
         if result and result.get("ok"):
             return str(result.get("display") or "")
@@ -773,10 +784,11 @@ def run_turn(
 
     intent_info = intent_router.detect_intent(text)
 
-    # 经营数据查询：本地只读、确定性返回，不发送任何数据给外部模型，也不因“其他公司”拒绝。
-    if intent_info["intent"] == "query_data":
+    # 经营数据查询 / 亏损弥补后企业所得税测算：本地确定性返回，不依赖外部模型，
+    # 避免模型输出 DSML 工具调用原文或选错工具。
+    if intent_info["intent"] in ("query_data", "calc_cit_loss"):
         local = local_reply(text)
-        local["intent"] = "query_data"
+        local["intent"] = intent_info["intent"]
         local["used_llm"] = False
         local["error"] = None
         return local
@@ -883,11 +895,14 @@ def run_turn(
 LOCAL_FIRST_INTENTS = {
     "calc_vat", "calc_corp_tax", "calc_cit_prepay", "cit_settlement", "calc_rd",
     "calc_stamp_tax", "iit", "payroll_correction", "filing_check", "calendar", "journal",
-    "income", "expense", "query_data",
+    "income", "expense", "query_data", "calc_cit_loss",
 }
 
 #: 写台账指令：必须每次执行，绝不能用旧缓存“回答”，否则会漏记/错记
 WRITE_INTENTS = {"income", "expense"}
+
+#: 确定性经营数据查询：每次重新取数，不允许用旧缓存（公司数据会变化）
+NO_CACHE_INTENTS = {"query_data", "calc_cit_loss"}
 
 
 def run_turn_stream(
@@ -919,11 +934,15 @@ def run_turn_stream(
     tool_name = route.get("tool")
     arguments = dict(route.get("arguments") or {})
 
-    # ① 本地缓存（写台账指令不允许命中缓存，必须真正执行）
+    # ① 本地缓存（写台账/经营数据查询不允许命中缓存；含 DSML/<details> 的坏答案也不复用）
     try:
-        cached = None if intent in WRITE_INTENTS else qa_store.find_cached(text)
+        cached = None if intent in (WRITE_INTENTS | NO_CACHE_INTENTS) else qa_store.find_cached(text)
     except Exception:  # noqa: BLE001 - 问答缓存不可用时不影响回答
         cached = None
+    if cached:
+        cached_answer = str(cached.get("answer") or "")
+        if "DSML" in cached_answer or "<details" in cached_answer:
+            cached = None
     if cached:
         try:
             qa_store.record_hit(str(cached.get("id")))
@@ -1006,35 +1025,41 @@ def run_turn_stream(
                "tool_calls": fallback.get("tool_calls") or []}
         return
 
-    # ④ LLM：真实 SSE 流式
-    messages = _build_messages(history, text, extra_context=kb_context)
-    yield {"type": "meta", "source": "llm", "intent": intent, "model": client.model}
-    chunks: list[str] = []
-    error_text = ""
-    try:
-        for delta in client.chat_stream(messages):
-            if delta:
-                chunks.append(delta)
-                yield {"type": "text", "text": delta}
-        reply = _ensure_disclaimer("".join(chunks).strip())
-    except Exception as exc:  # noqa: BLE001 - 流式失败降级本地
-        error_text = str(exc)
-        fallback = local_reply(text)
-        reply = _ensure_disclaimer(str(fallback.get("reply") or ""))
-        chunks = [reply]
-        yield {"type": "text", "text": reply}
+    # ④ LLM：使用与主助手相同的非流式工具循环（原生 tool_calls 与 DSML 文本调用都能解析执行），
+    # 再把最终回复一次性整体输出。这样全局悬浮助手不会漏出 DSML 工具标记，也不会漏掉工具结果。
+    result = run_turn(text, history, api_key=api_key, model=model, allow_tools=allow_tools)
+    reply = _ensure_disclaimer(str(result.get("reply") or ""))
+    if not reply.strip():
+        reply = "（未能生成回复，请换个问法，或到设置页检查 API Key）\n\n" + DISCLAIMER
+    source = "llm" if result.get("used_llm") else "local"
+    tool_calls_record = list(result.get("tool_calls") or [])
+    error_text = str(result.get("error") or "")
     qa_record = None
     try:
         qa_record = qa_store.log_qa(
-            text, reply, intent=intent, source="llm", model=client.model,
+            text,
+            reply,
+            intent=str(result.get("intent") or intent),
+            source=source,
+            model=str(result.get("model") or client.model) if source == "llm" else "",
             tool_calls=tool_calls_record,
         )
     except Exception:  # noqa: BLE001
         pass
+    qa_id = str((qa_record or {}).get("id") or "")
+    meta_event: dict[str, Any] = {"type": "meta", "source": source, "intent": intent, "qa_id": qa_id}
+    if source == "llm":
+        meta_event["model"] = str(result.get("model") or client.model)
+    yield meta_event
+    yield {"type": "text", "text": reply}
     yield {
-        "type": "done", "reply": reply, "source": "llm" if not error_text else "local",
-        "intent": intent, "qa_id": str((qa_record or {}).get("id") or ""),
-        "tool_calls": tool_calls_record, "error": error_text,
+        "type": "done",
+        "reply": reply,
+        "source": source,
+        "intent": intent,
+        "qa_id": qa_id,
+        "tool_calls": tool_calls_record,
+        "error": error_text,
     }
 
 

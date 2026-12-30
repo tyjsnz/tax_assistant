@@ -29,6 +29,7 @@ TOOL_NAMES: list[str] = [
     "calc_corp_tax",
     "calc_cit_prepay",
     "calc_cit_settlement",
+    "calc_cit_after_loss",
     "calc_rd_deduction",
     "calc_stamp_tax",
     "calc_disability_fund",
@@ -476,6 +477,123 @@ def _tool_calc_cit_settlement(args: dict[str, Any]) -> dict[str, Any]:
         lines.append(f"⚠️ {warning}")
     lines.append(DISCLAIMER)
     return _ok(result, "\n".join(lines))
+
+
+def _tool_calc_cit_after_loss(args: dict[str, Any]) -> dict[str, Any]:
+    """工具入口：确保当前公司 DATA_DIR 已就绪后再做亏损弥补测算。"""
+    from agent.company_scope import company_data_scope, resolve_company
+
+    with company_data_scope(resolve_company("")):
+        return _tool_calc_cit_after_loss_inner(args)
+
+
+def _tool_calc_cit_after_loss_inner(args: dict[str, Any]) -> dict[str, Any]:
+    """按「年度利润 − 以前年度亏损」测算企业所得税。
+
+    不传会计利润时自动读取当前账套的年度台账、汇算输入、亏损台账（如 2026 年：
+    利润 77,836.62 → 弥补亏损 77,836.62 → 应纳税所得额 0 → 企业所得税 0）。
+    """
+    raw_year = args.get("year")
+    if raw_year in (None, ""):
+        year = str(config.today().year)
+    else:
+        match = re.search(r"(20\d{2})", str(raw_year))
+        if not match:
+            raise ValueError(f"year「{raw_year}」格式不正确，请提供 4 位纳税年度，如 2026。")
+        year = match.group(1)
+
+    from ledger import settlement
+
+    explicit = any(
+        args.get(key) not in (None, "")
+        for key in ("accounting_profit", "revenue_exclusive", "cost_total", "loss_carryforward", "losses")
+    )
+    try:
+        if not explicit:
+            result = settlement.compute_settlement(year)
+            source = "当前账套已入账台账 + 汇算输入/纳税调整 + 亏损台账"
+        else:
+            profit_provided = args.get("accounting_profit") not in (None, "")
+            profit = _opt_float(args, "accounting_profit", 0.0) if profit_provided else None
+            revenue = _opt_float(args, "revenue_exclusive", 0.0)
+            cost = _opt_float(args, "cost_total", 0.0)
+            inputs = settlement.get_annual_inputs(year)
+            losses = _normalize_losses_arg(args.get("losses"), year)
+            if not losses:
+                carry = _opt_float(args, "loss_carryforward", 0.0)
+                if carry > 0:
+                    losses = [{"year": str(int(year) - 1), "loss_amount": carry, "used_amount": 0.0}]
+                else:
+                    losses = [row for row in settlement.list_losses() if int(str(row.get("year") or 0)) < int(year)]
+            result = _disclaimer(
+                engine.calc_settlement(
+                    year=year,
+                    revenue_exclusive=revenue,
+                    cost_total=cost,
+                    accounting_profit=profit,
+                    losses=losses,
+                    employees=_opt_int(args, "employees") or inputs.get("employees"),
+                    total_assets=_opt_float(args, "total_assets", 0.0) or inputs.get("total_assets"),
+                )
+            )
+            source = "对话提供的利润/亏损参数（或系统亏损台账）"
+    except Exception as exc:  # noqa: BLE001
+        return _err(f"企业所得税弥补亏损测算失败：{exc}")
+
+    accounting_profit = round2(result.get("accounting_profit") or 0)
+    loss_used = round2(result.get("loss_used") or 0)
+    taxable_income = round2(result.get("taxable_income") or 0)
+    corporate_tax = round2(result.get("corporate_tax") or 0)
+    loss_result = result.get("loss_carryforward") or {}
+    remaining_loss = round2(loss_result.get("remaining_loss") or 0)
+    company_name = str(config.get_company().get("name") or "当前公司")
+    conclusion = (
+        f"{year} 年会计利润 ¥{yuan(accounting_profit)}，弥补以前年度亏损 ¥{yuan(loss_used)} 后，"
+        f"应纳税所得额为 ¥{yuan(taxable_income)}，**不需要缴企业所得税**（应纳企业所得税 ¥{yuan(corporate_tax)}）。"
+        if corporate_tax <= 0
+        else f"{year} 年会计利润 ¥{yuan(accounting_profit)}，弥补以前年度亏损 ¥{yuan(loss_used)} 后，"
+        f"应纳税所得额为 ¥{yuan(taxable_income)}，应纳企业所得税 **¥{yuan(corporate_tax)}**。"
+    )
+    lines = [
+        f"【{company_name} · {year} 年度企业所得税（弥补以前年度亏损后测算）】",
+        f"- 会计利润：¥{yuan(accounting_profit)}",
+        f"- 弥补以前年度亏损：¥{yuan(loss_used)}",
+    ]
+    for line in loss_result.get("lines") or []:
+        lines.append(
+            f"  · {line.get('year')} 年度亏损 ¥{yuan(line.get('loss_amount'))}："
+            f"本年弥补 ¥{yuan(line.get('used_this_year'))}，剩余 ¥{yuan(line.get('remaining_after'))}（{line.get('status')}）"
+        )
+    lines.extend(
+        [
+            f"- 应纳税所得额：¥{yuan(taxable_income)}",
+            f"- 应纳企业所得税：¥{yuan(corporate_tax)}"
+            + (f"（适用税率 {pct(result.get('applicable_rate'))}，小型微利企业）" if result.get("qualifies_small_low_profit") else ""),
+            f"- {conclusion}",
+            f"- 可结转以后年度弥补亏损：¥{yuan(remaining_loss)}",
+            "",
+            f"数据来源：{source}。",
+            "⚠️ 这是基于当前系统数据的辅助测算：如还有未录入的纳税调整（如无票支出调增、业务招待费超限等），"
+            "或尚未归档/录入的以前年度亏损，请以完整汇算清缴结果为准。",
+            DISCLAIMER,
+        ]
+    )
+    data = {
+        "year": year,
+        "accounting_profit": accounting_profit,
+        "loss_used": loss_used,
+        "taxable_income": taxable_income,
+        "corporate_tax": corporate_tax,
+        "remaining_loss": remaining_loss,
+        "loss_carryforward": loss_result,
+        "payable": round2(result.get("payable") or 0),
+        "refund": round2(result.get("refund") or 0),
+        "qualifies_small_low_profit": bool(result.get("qualifies_small_low_profit")),
+        "applicable_rate": result.get("applicable_rate"),
+        "source": source,
+        "disclaimer": DISCLAIMER,
+    }
+    return _ok(data, "\n".join(lines))
 
 
 def _tool_calc_rd_deduction(args: dict[str, Any]) -> dict[str, Any]:
@@ -1591,6 +1709,18 @@ _TOOL_DEFS: list[dict[str, Any]] = [
         ),
     },
     {
+        "name": "calc_cit_after_loss",
+        "description": "按年度利润 + 以前年度亏损台账，测算弥补亏损后的应纳税所得额、应纳企业所得税、剩余可结转亏损。不传利润时自动读取当前账套本年台账与汇算输入；用户问“利润要不要缴企业所得税 / 弥补以前年度亏损后要缴吗”时使用。",
+        "parameters": _schema(
+            {
+                "year": {"type": "string", "description": "纳税年度，如 2026；缺省当前年度"},
+                "accounting_profit": {**_MONEY, "description": "可选：年度会计利润（元）；不传则读当前账套台账"},
+                "loss_carryforward": {**_MONEY, "description": "可选：可弥补以前年度亏损合计（元）；不传则读亏损台账"},
+            },
+            [],
+        ),
+    },
+    {
         "name": "calc_rd_deduction",
         "description": "归集研发费用并计算 100% 加计扣除（默认从研发辅助账取数）。",
         "parameters": _schema(
@@ -1797,6 +1927,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "calc_corp_tax": _tool_calc_corp_tax,
     "calc_cit_prepay": _tool_calc_cit_prepay,
     "calc_cit_settlement": _tool_calc_cit_settlement,
+    "calc_cit_after_loss": _tool_calc_cit_after_loss,
     "calc_rd_deduction": _tool_calc_rd_deduction,
     "calc_stamp_tax": _tool_calc_stamp_tax,
     "calc_iit": _tool_calc_iit,
@@ -1812,6 +1943,52 @@ _HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "search_policy": _tool_search_policy,
     "export_filing": _tool_export_filing,
 }
+
+
+def _normalize_tool_call(name: str, args: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+    """兼容模型（尤其 DSML 文本调用）常用的参数别名，避免因参数名不同导致工具失败。"""
+    a = dict(args)
+    if name == "calc_cit_prepay":
+        profit = a.get("profit", a.get("accounting_profit", a.get("annual_profit")))
+        loss_present = any(a.get(k) not in (None, "") for k in ("loss_carryforward", "prior_loss", "losses"))
+        if loss_present:
+            out: dict[str, Any] = {"year": str(a.get("year") or config.today().year)}
+            if profit is not None:
+                out["accounting_profit"] = profit
+            for key in ("loss_carryforward", "prior_loss", "losses"):
+                if a.get(key) not in (None, ""):
+                    out[key] = a.get(key)
+                    break
+            return "calc_cit_after_loss", out
+        if a.get("quarter_profit") in (None, "") and profit is not None:
+            a["quarter_profit"] = profit
+        if a.get("ytd_profit") in (None, ""):
+            a["ytd_profit"] = a.get("ytd_profit") or a.get("quarter_profit")
+        if not a.get("period") and a.get("year"):
+            year = re.search(r"(20\d{2})", str(a.get("year")))
+            quarter = a.get("quarter")
+            if year and quarter not in (None, ""):
+                try:
+                    a["period"] = f"{year.group(1)}Q{int(float(str(quarter)))}"
+                except (TypeError, ValueError):
+                    pass
+        return name, a
+    if name == "calc_corp_tax":
+        if a.get("annual_profit") in (None, "") and a.get("profit") not in (None, ""):
+            a["annual_profit"] = a["profit"]
+    elif name == "calc_cit_settlement":
+        if a.get("accounting_profit") in (None, "") and a.get("profit") not in (None, ""):
+            a["accounting_profit"] = a["profit"]
+        if a.get("revenue_exclusive") in (None, "") and a.get("revenue") not in (None, ""):
+            a["revenue_exclusive"] = a["revenue"]
+        if a.get("cost_total") in (None, "") and a.get("cost") not in (None, ""):
+            a["cost_total"] = a["cost"]
+    elif name == "add_income":
+        if a.get("inclusive_amount") in (None, "") and a.get("amount") not in (None, ""):
+            a["inclusive_amount"] = a["amount"]
+        if a.get("client") in (None, "") and a.get("customer") not in (None, ""):
+            a["client"] = a["customer"]
+    return name, a
 
 
 def call_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -1838,6 +2015,10 @@ def call_tool(name: str, arguments: dict[str, Any] | None = None) -> dict[str, A
             args = parsed if isinstance(parsed, dict) else {}
         except (ValueError, TypeError):
             args = {}
+    name, args = _normalize_tool_call(name, args)
+    handler = _HANDLERS.get(name)
+    if handler is None:
+        return _err(f"未知工具「{name}」，可用工具：{', '.join(TOOL_NAMES)}。")
     try:
         result = handler(args)
     except ValueError as exc:

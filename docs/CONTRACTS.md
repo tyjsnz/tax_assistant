@@ -518,6 +518,7 @@ def describe_tools() -> list[dict]       # 供 UI 展示：名称/用途/参数
 |---|---|---|
 | `calc_vat` | 增值税及附加计算 | quarterly_total_inclusive, special_invoice_inclusive, period |
 | `calc_corp_tax` | 企业所得税年度测算 | annual_profit, rd_cost, employees, total_assets, period |
+| `calc_cit_after_loss` | 年度利润弥补以前年度亏损后企业所得税测算（可读台账/亏损台账） | year, accounting_profit(可选), loss_carryforward(可选) |
 | `calc_cit_prepay` | 所得税季度预缴 | quarter_profit, ytd_profit, ytd_cit_paid, rd_cost_ytd, period |
 | `calc_rd_deduction` | 研发加计扣除 | period, formed_intangible |
 | `calc_stamp_tax` | 印花税 | period |

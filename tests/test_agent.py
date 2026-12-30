@@ -470,17 +470,18 @@ def test_detect_intent_llm_failure_falls_back(monkeypatch):
 def test_tool_specs_and_names():
     specs = tool_specs()
     assert [spec["function"]["name"] for spec in specs] == TOOL_NAMES
-    assert len(TOOL_NAMES) == 18
+    assert len(TOOL_NAMES) == 19
     assert "calc_iit" in TOOL_NAMES
     assert "calc_cit_settlement" in TOOL_NAMES
     assert "calc_disability_fund" in TOOL_NAMES
     assert "payroll_correction" in TOOL_NAMES
     assert "query_company_summary" in TOOL_NAMES
+    assert "calc_cit_after_loss" in TOOL_NAMES
     for spec in specs:
         assert spec["type"] == "function"
         assert spec["function"]["description"]
         assert spec["function"]["parameters"]["type"] == "object"
-    assert len(describe_tools()) == 18
+    assert len(describe_tools()) == 19
 
 
 def test_call_tool_unknown_and_missing_params():
@@ -1254,3 +1255,185 @@ def test_assistant_queries_archived_2025_annual_return_when_no_ledger():
     # 当前公司乙没有 2025 归档：不能误报甲的数据，也不应崩溃。
     assert "205,384.34" not in result2["reply"]
     assert "没有已归档年度申报表" in result2["reply"] or "暂无已入账收入/费用记录" in result2["reply"]
+
+
+# =============================================================================
+# DSML 工具调用泄漏修复 + 亏损弥补后企业所得税（v1.70.2）
+# =============================================================================
+def test_dsml_parser_extracts_tool_calls_and_cleans_details():
+    from agent.dsml import parse_model_content
+
+    raw = (
+        "<details>\n<summary>弥补以前年度亏损后测算</summary>\n\n需要先确认可弥补亏损额。\n\n</details>\n\n"
+        "<｜｜DSML｜｜ calls>\n"
+        "<｜｜DSML｜｜ invoke name=\"calc_cit_prepay\">\n"
+        "<｜｜DSML｜｜ parameter name=\"year\">2026</｜｜DSML｜｜ parameter>\n"
+        "<｜｜DSML｜｜ parameter name=\"profit\">77836.62</｜｜DSML｜｜ parameter>\n"
+        "</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>"
+    )
+    visible, reasoning, calls = parse_model_content(raw)
+    assert "DSML" not in visible and "<details>" not in visible
+    assert "需要先确认" in reasoning
+    assert len(calls) == 1
+    assert calls[0]["name"] == "calc_cit_prepay"
+    assert calls[0]["arguments"]["year"] == 2026
+    assert calls[0]["arguments"]["profit"] == 77836.62
+
+
+def test_chat_parses_dsml_into_tool_calls(monkeypatch):
+    raw = (
+        "<｜DSML｜ calls>\n<｜DSML｜ invoke name=\"calc_vat\">\n"
+        "<｜DSML｜ parameter name=\"quarterly_total_inclusive\">80000</｜DSML｜ parameter>\n"
+        "</｜DSML｜ invoke>\n</｜DSML｜ calls>"
+    )
+
+    class FakeResp:
+        def json(self):
+            return {"choices": [{"message": {"content": raw}}], "model": "deepseek-chat"}
+
+    client = DeepSeekClient(api_key="fake-key")
+    monkeypatch.setattr(client, "_post", lambda payload, stream=False: FakeResp())
+    result = client.chat([{"role": "user", "content": "x"}])
+    assert len(result["tool_calls"]) == 1
+    assert result["tool_calls"][0]["name"] == "calc_vat"
+    assert result["tool_calls"][0]["arguments"]["quarterly_total_inclusive"] == 80000
+    assert "DSML" not in result["content"]
+
+
+def test_run_turn_executes_dsml_tool_call_without_leaking(monkeypatch):
+    raw = (
+        "<details><summary>先算增值税</summary>调用计算工具。</details>\n"
+        "<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=\"calc_vat\">\n"
+        "<｜｜DSML｜｜ parameter name=\"quarterly_total_inclusive\">80000</｜｜DSML｜｜ parameter>\n"
+        "<｜｜DSML｜｜ parameter name=\"period\">2026Q4</｜｜DSML｜｜ parameter>\n"
+        "</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>"
+    )
+    final = "这个季度含税销售额 80,000 元，未超过 30 万元，免征增值税。"
+
+    class FakeResp:
+        def __init__(self, data):
+            self.data = data
+
+        def json(self):
+            return self.data
+
+    client = DeepSeekClient(api_key="fake-key")
+    calls = []
+
+    def fake_post(payload, stream=False):
+        calls.append(payload)
+        content = raw if len(calls) == 1 else final
+        return FakeResp({"choices": [{"message": {"content": content}}], "model": "deepseek-chat"})
+
+    monkeypatch.setattr(client, "_post", fake_post)
+    monkeypatch.setattr(orchestrator, "get_client", lambda **kwargs: client)
+    monkeypatch.setattr(config, "is_ai_context_consent", lambda: True)
+    result = orchestrator.run_turn("这个季度开了8万普票，增值税怎么算？")
+    assert result["used_llm"] is True
+    assert len(result["tool_calls"]) == 1
+    assert result["tool_calls"][0]["name"] == "calc_vat"
+    assert "DSML" not in result["reply"] and "<details>" not in result["reply"]
+    assert "免征增值税" in result["reply"]
+
+
+def test_run_turn_stream_uses_tool_loop_not_raw_dsml(monkeypatch):
+    raw = (
+        "<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name=\"calc_vat\">\n"
+        "<｜｜DSML｜｜ parameter name=\"quarterly_total_inclusive\">80000</｜｜DSML｜｜ parameter>\n"
+        "</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>"
+    )
+
+    class FakeResp:
+        def __init__(self, data):
+            self.data = data
+
+        def json(self):
+            return self.data
+
+    client = DeepSeekClient(api_key="fake-key")
+    calls = []
+
+    def fake_post(payload, stream=False):
+        calls.append(payload)
+        content = raw if len(calls) == 1 else "已按本地算税引擎测算：未超过免税额度，免征增值税。"
+        return FakeResp({"choices": [{"message": {"content": content}}], "model": "deepseek-chat"})
+
+    monkeypatch.setattr(client, "_post", fake_post)
+    monkeypatch.setattr(orchestrator, "get_client", lambda **kwargs: client)
+    monkeypatch.setattr(config, "is_ai_context_consent", lambda: True)
+    events = list(orchestrator.run_turn_stream("企业所得税怎么算"))
+    text = "".join(str(event.get("text") or event.get("reply") or "") for event in events)
+    assert "DSML" not in text and "<details>" not in text
+    done = events[-1]
+    assert done["type"] == "done"
+    assert any(call["name"] == "calc_vat" for call in done.get("tool_calls") or [])
+
+
+def test_calc_cit_after_loss_uses_ledger_profit_and_losses():
+    from datetime import date
+
+    from ledger import expense_ledger, income_ledger, settlement
+
+    year = date.today().year
+    income_ledger.add_income(
+        f"{year}-05-15", "测试客户", 10100, exclusive_amount=10000, vat_amount=100, invoice_no="LOSS-A-1"
+    )
+    expense_ledger.add_expense(f"{year}-05-20", "房租", 3000, category="房租")
+    settlement.add_loss(year - 1, 5000)
+    result = tools.call_tool("calc_cit_after_loss", {"year": str(year)})
+    assert result["ok"] is True
+    data = result["data"]
+    assert data["accounting_profit"] == 7000.0
+    assert data["loss_used"] == 5000.0
+    assert data["taxable_income"] == 2000.0
+    assert data["corporate_tax"] > 0
+    assert data["remaining_loss"] == 0.0
+
+
+def test_loss_question_routes_to_local_cit_after_loss_tool():
+    from datetime import date
+
+    from ledger import expense_ledger, income_ledger, settlement
+
+    year = date.today().year
+    income_ledger.add_income(
+        f"{year}-05-15", "测试客户", 10100, exclusive_amount=10000, vat_amount=100, invoice_no="LOSS-B-1"
+    )
+    expense_ledger.add_expense(f"{year}-05-20", "房租", 3000, category="房租")
+    settlement.add_loss(year - 1, 5000)
+    question = f"{year}年的利润与之前年的亏损计算后要缴企业所得税吗？"
+    routed = intent_router.route(question)
+    assert routed["intent"] == "calc_cit_loss"
+    assert routed["tool"] == "calc_cit_after_loss"
+    result = orchestrator.run_turn(question)
+    assert result["used_llm"] is False
+    assert result["error"] is None
+    assert "亏损" in result["reply"]
+    assert "2,000.00" in result["reply"]
+
+
+def test_calc_cit_prepay_dsml_loss_args_redirect_to_after_loss():
+    result = tools.call_tool(
+        "calc_cit_prepay",
+        {"year": 2026, "quarter": 4, "profit": 77836.62, "loss_carryforward": 379574.78},
+    )
+    assert result["ok"] is True
+    data = result["data"]
+    assert data["accounting_profit"] == 77836.62
+    assert data["loss_used"] == 77836.62
+    assert data["taxable_income"] == 0.0
+    assert data["corporate_tax"] == 0.0
+    assert data["remaining_loss"] == 301738.16
+
+
+def test_annual_cit_payable_question_routes_to_local_after_loss_tool():
+    routed = intent_router.route("2026年要缴多少企业所得税")
+    assert routed["intent"] == "calc_cit_loss"
+    assert routed["tool"] == "calc_cit_after_loss"
+    result = orchestrator.run_turn("2026年要缴多少企业所得税")
+    assert result["intent"] == "calc_cit_loss"
+    assert result["used_llm"] is False
+    assert result["error"] is None
+    assert "企业所得税" in result["reply"]
+    # 普通“企业所得税怎么算”仍走 calc_corp_tax，不被本规则抢走。
+    assert intent_router.route("企业所得税怎么算")["intent"] == "calc_corp_tax"
