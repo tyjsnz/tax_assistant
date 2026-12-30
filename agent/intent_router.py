@@ -74,8 +74,10 @@ _RULES: list[tuple[str, list[str], list[str]]] = [
         [r"(?:帮我)?查(?:询|一下|查|看)?[^，。？?]{0,24}(?:利润|经营情况|经营成果|收入|费用|营收|营业额)",
          r"(?:看看|看下|看一下|帮我看看)[^，。？?]{0,24}(?:利润|经营情况|收入|费用|营收|营业额)",
          r"(?:今年|本年|全年|本季度|本月|这个季度|这个月|20\d{2}年?)[^，。？?]{0,16}(?:利润|营收|营业额|经营情况)[^，。？?]{0,8}(?:多少|怎么样|情况|是|有|赚|亏)",
-         r"(?:利润|营收|营业额|经营情况)[^，。？?]{0,8}(?:是多少|有多少|多少|怎么样|情况)"],
-        ["经营利润", "净利润", "营收", "营业额", "经营情况"],
+         r"(?:利润|营收|营业额|经营情况)[^，。？?]{0,8}(?:是多少|有多少|多少|怎么样|情况)",
+         r"(?:查|查询|看看|看下|看一下|告诉我|调出|读取|显示|查看)[^，。？?]{0,24}(?:报表|申报表|汇算清缴|年度汇算)[^，。？?]{0,16}(?:利润|收入|费用|多少|数据)",
+         r"(?:报表|申报表|汇算清缴|年度汇算)[^，。？?]{0,16}(?:利润|利润总额|收入|费用|是多少|多少)"],
+        ["经营利润", "净利润", "营收", "营业额", "经营情况", "年度申报表", "申报表", "汇算清缴"],
     ),
     (
         "journal",
@@ -967,8 +969,12 @@ def _query_period(text: str) -> str:
         return f"{match.group(1)}" if match and match.group(1) != str(current_year) else "本年"
     if re.search(r"本季度|这个季度", raw):
         return "本季度"
+    # 明确年份（如「2025年报表」「2025年度汇算」）：即使没有“今年/查”字样也识别年度。
+    year_match = re.search(r"(20\d{2})\s*年", raw)
     period = extract_period(raw)
     if period:
+        if period not in ("本年", "本季度", "本月") and year_match and re.fullmatch(r"20\d{2}", period):
+            return period
         if re.fullmatch(r"20\d{2}", period):
             current_year = date.today().year
             return "本年" if period == str(current_year) else period
@@ -979,6 +985,8 @@ def _query_period(text: str) -> str:
         if period == current_month:
             return "本月"
         return period
+    if year_match:
+        return year_match.group(1)
     return "本年"
 
 

@@ -1152,16 +1152,79 @@ def _tool_query_company_summary(args: dict[str, Any]) -> dict[str, Any]:
         with company_data_scope(company):
             income_rows = income_ledger.list_income(start=start, end=end)
             expense_rows = expense_ledger.list_expenses(start=start, end=end)
+            archive_row = None
+            if not income_rows and not expense_rows:
+                # 年度明细台账可能不在系统里（例如 2025 年），但汇算清缴里已归档了
+                # 官方 A100000/A106000 申报表：直接读取归档的申报摘要回答。
+                from ledger import annual_return
+
+                archive_year = (
+                    period_key if re.fullmatch(r"\d{4}", str(period_key))
+                    else (start[:4] if period_key == "本年" else "")
+                )
+                if archive_year:
+                    archive_row = annual_return.get_annual_return(archive_year)
     except Exception as exc:  # noqa: BLE001
         return _err(f"读取 {company.get('name')} 的台账失败：{exc}")
+    name = str(company.get("name") or "")
+    short_name = str(company.get("short_name") or "")
+    if not income_rows and not expense_rows and archive_row:
+        summary = archive_row.get("summary_json") or {}
+        if isinstance(summary, str):
+            try:
+                import json as _json
+
+                summary = _json.loads(summary)
+            except Exception:  # noqa: BLE001
+                summary = {}
+        revenue = round2(summary.get("revenue") or 0)
+        profit_total = round2(summary.get("profit_total") or 0)
+        nonop_income = round2(summary.get("nonop_income") or 0)
+        expense_total = round2(revenue - profit_total + nonop_income)
+        data = {
+            "company_id": str(company.get("id") or ""),
+            "company_name": name,
+            "company_short_name": short_name,
+            "period": str(archive_row.get("year") or period_key),
+            "period_label": label,
+            "start": start,
+            "end": end,
+            "revenue": revenue,
+            "expense": expense_total,
+            "profit": profit_total,
+            "profit_total": profit_total,
+            "profit_type": "利润总额（年度申报表）",
+            "adjusted_income": round2(summary.get("adjusted_income") or 0),
+            "loss_used": round2(summary.get("loss_used") or 0),
+            "taxable_income": round2(summary.get("taxable_income") or 0),
+            "tax_payable": round2(summary.get("tax_payable") or 0),
+            "carryforward_total": round2(summary.get("carryforward_total") or 0),
+            "filing_date": str(archive_row.get("filing_date") or summary.get("filing_date") or ""),
+            "archive_file": str(archive_row.get("file_name") or ""),
+            "source": "已归档年度申报表（A100000/A106000）",
+            "disclaimer": DISCLAIMER,
+        }
+        lines = [
+            f"【{name}{('（简称：' + short_name + '）') if short_name else ''} · {archive_row.get('year')} 年度 · 已归档年度申报表】",
+            f"- 营业收入：¥{yuan(revenue)}",
+            f"- **利润总额：¥{yuan(profit_total)}**",
+            f"- 纳税调整增加额：¥{yuan(summary.get('adjustment_add') or 0)}；纳税调整后所得：¥{yuan(summary.get('adjusted_income') or 0)}",
+            f"- 弥补以前年度亏损：¥{yuan(summary.get('loss_used') or 0)}",
+            f"- 应纳税所得额：¥{yuan(summary.get('taxable_income') or 0)}；应纳所得税额：¥{yuan(summary.get('tax_payable') or 0)}",
+            f"- 可结转以后年度弥补亏损：¥{yuan(summary.get('carryforward_total') or 0)}",
+            f"- 申报日期：{archive_row.get('filing_date') or '—'}",
+            "",
+            "数据来源：系统「汇算清缴 → 报表归档」中保存的该年度企业所得税年度申报表"
+            "（A100000/A106000）；不是明细台账，不能与 2026 年经营分析利润直接比较。",
+            DISCLAIMER,
+        ]
+        return _ok(data, "\n".join(lines))
     revenue = round2(sum(float(row.get("exclusive_amount") or 0) for row in income_rows))
     revenue_inclusive = round2(sum(float(row.get("inclusive_amount") or 0) for row in income_rows))
     expense_total = round2(sum(float(row.get("amount") or 0) for row in expense_rows))
     salary = round2(sum(float(row.get("amount") or 0) for row in expense_rows if str(row.get("category") or "") == "工资"))
     other_expense = round2(expense_total - salary)
     profit = round2(revenue - expense_total)
-    name = str(company.get("name") or "")
-    short_name = str(company.get("short_name") or "")
     data = {
         "company_id": str(company.get("id") or ""),
         "company_name": name,
@@ -1193,7 +1256,11 @@ def _tool_query_company_summary(args: dict[str, Any]) -> dict[str, Any]:
         DISCLAIMER,
     ]
     if not income_rows and not expense_rows:
-        lines.insert(-2, "⚠️ 该期间暂无已入账收入/费用记录，请确认是否已记账。")
+        lines.insert(
+            -2,
+            "⚠️ 该期间暂无已入账收入/费用记录，也没有已归档年度申报表；"
+            "如已申报，请到「汇算清缴 → 报表归档」上传该年度申报表 PDF。",
+        )
     return _ok(data, "\n".join(lines))
 
 
@@ -1644,7 +1711,7 @@ _TOOL_DEFS: list[dict[str, Any]] = [
     },
     {
         "name": "query_company_summary",
-        "description": "只读查询某公司某期间（本年/本季度/本月/2026Q1 等）的已入账收入、费用、经营利润。用户点名其他公司（如 霖尚、云睿）时使用；不会切换当前公司、不会修改数据。",
+        "description": "只读查询某公司某期间（本年/本季度/本月/2026Q1/2025 等）的收入、费用、经营利润；指定年度没有明细台账时，会自动读取「汇算清缴→报表归档」里已归档的该年度 A100000/A106000 申报表（返回利润总额、应纳税所得额、可结转亏损等）。用户点名其他公司（如 霖尚、云睿）时使用；不会切换当前公司、不会修改数据。",
         "parameters": _schema(
             {
                 "company": {"type": "string", "description": "公司全称/简称/编号；缺省当前公司"},

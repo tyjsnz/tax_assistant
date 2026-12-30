@@ -1215,3 +1215,42 @@ def test_query_ledger_company_param_is_readonly():
     assert result["data"]["company_name"] == "测试甲科技有限公司"
     assert "10,100.00" in result["display"]
     assert workspace.active_company_id() == b["id"]
+
+
+def test_assistant_queries_archived_2025_annual_return_when_no_ledger():
+    """查询 2025 年报表：没有 2025 明细台账时，读取汇算清缴里已归档的年度申报表。"""
+    import workspace
+    from ledger.store import table
+
+    a, b = _setup_two_companies_with_profit()
+    workspace.activate(a["id"], persist=False)
+    table("annual_return_archives").append({
+        "year": "2025", "form_type": "A100000 / A106000",
+        "file_name": "企业所得税年度申报表_2025_A100000.pdf",
+        "path": "annual_returns/2025/企业所得税年度申报表_2025_A100000.pdf",
+        "file_hash": "test-hash", "size_bytes": 1,
+        "summary_json": {
+            "revenue": 1200837.62, "profit_total": 205384.34, "adjustment_add": 4.90,
+            "adjusted_income": 205389.24, "loss_used": 205389.24,
+            "taxable_income": 0.0, "tax_payable": 0.0, "carryforward_total": 379574.78,
+            "filing_date": "2026-05-29", "small_low_profit": True,
+        },
+        "losses_json": [],
+        "filing_date": "2026-05-29",
+    })
+    workspace.activate(b["id"], persist=False)
+
+    result = orchestrator.local_reply("帮我查甲科技2025年的利润有多少")
+    assert result["intent"] == "query_data"
+    assert "已归档年度申报表" in result["reply"]
+    assert "205,384.34" in result["reply"]
+    assert "379,574.78" in result["reply"]
+    assert "2025" in result["reply"]
+    assert "0.00" in result["reply"]
+    assert workspace.active_company_id() == b["id"]
+
+    result2 = orchestrator.local_reply("查询2025年报表告诉我利润")
+    assert result2["intent"] == "query_data"
+    # 当前公司乙没有 2025 归档：不能误报甲的数据，也不应崩溃。
+    assert "205,384.34" not in result2["reply"]
+    assert "没有已归档年度申报表" in result2["reply"] or "暂无已入账收入/费用记录" in result2["reply"]
