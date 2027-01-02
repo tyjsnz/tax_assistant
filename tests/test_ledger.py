@@ -354,8 +354,20 @@ class TestReports:
         assert rows["三、利润总额"] == rows["二、营业利润"]
         assert rows["四、净利润"] == round2(rows["三、利润总额"] - rows["减：所得税费用"])
 
-    def test_dashboard(self, demo_data):
+    def test_dashboard(self, demo_data, monkeypatch):
         """驾驶舱数据字段齐全，含台账笔数、申报提醒与最近记录。"""
+        # 示例数据固定为 2026 年；若跨年运行，把“今天”固定回 2026-12-31 以保持断言稳定。
+        from datetime import date as _date
+
+        import engine.tax_calendar as tax_calendar
+
+        class _FakeDate(_date):
+            @classmethod
+            def today(cls):
+                return cls(2026, 12, 31)
+
+        monkeypatch.setattr(config, "today", lambda: _date(2026, 12, 31))
+        monkeypatch.setattr(tax_calendar, "date", _FakeDate)
         data = reports.dashboard()
         assert data["period"] == current_quarter()
         assert data["counts"] == {"income": 21, "expense": 40, "rd": 4, "contracts": 5}

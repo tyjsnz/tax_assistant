@@ -168,7 +168,11 @@ class TestChecks:
             assert check["name"] and isinstance(check["fix_hint"], str)
 
     def test_future_period_error(self):
-        report = closing.pre_close_checks("2027-01")
+        # 动态取未来期间，避免跨年后原硬编码的 2027-01 变成当前期间。
+        from datetime import date
+
+        future_period = f"{date.today().year + 1}-01"
+        report = closing.pre_close_checks(future_period)
         future = next(check for check in report["checks"] if check["key"] == "period_in_future")
         assert future["status"] == "ERROR"
         assert report["ok"] is False
@@ -431,8 +435,11 @@ class TestCloseStateMachine:
             closing.close_period("2026-01")
 
     def test_close_future_period_raises(self):
+        from datetime import date
+
+        future_period = f"{date.today().year + 1}-01"
         with pytest.raises(ValueError, match="无法结账"):
-            closing.close_period("2027-01")
+            closing.close_period(future_period)
 
     def test_close_unbalanced_raises_even_with_force(self):
         _add_unbalanced_lines("2026-01")

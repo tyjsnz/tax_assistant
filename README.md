@@ -10,8 +10,8 @@
 
 ![License](https://img.shields.io/badge/license-Apache--2.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-![Version](https://img.shields.io/badge/version-1.70.2-informational)
-![Tests](https://img.shields.io/badge/tests-1015%20passed-brightgreen)
+![Version](https://img.shields.io/badge/version-1.71.0-informational)
+![Tests](https://img.shields.io/badge/tests-1028%20passed-brightgreen)
 ![GitHub release](https://img.shields.io/github/v/release/tyjsnz/tax_assistant)
 ![GitHub stars](https://img.shields.io/github/stars/tyjsnz/tax_assistant?style=social)
 
@@ -153,7 +153,7 @@
 | 📬 发票归集 | 本地文件夹扫描 + 专用邮箱 IMAP 只读拉取 PDF/OFD/XML/XLSX，**每家公司独立文件夹/邮箱设置**，自动解析/按票号严格去重/入池/生成匹配建议；支持启动时自动扫描 + 命令行定时任务 + 对账看板（重复/疑似红冲/跨期/失败）+ 二维码解码/官方查验入口 + 人工复核/查验状态；邮箱授权码本地 600 权限 | 本地文件 + imaplib + 现有发票解析器 |
 | ⚡ AI 代办 | 预览 + 一键执行本地确定性操作：生成工资表、票据匹配入账、生成并归档申报包、导出离职更正操作单；**一键季度流水线**（票据→工资→异常→申报包）；写操作前自动备份 | 确定性工具编排 + 本地备份；不登录电子税务局、不提交申报 |
 | 🧾 发票合规判断 | 规则式回答：能不能入账 / 能不能抵扣增值税 / 能不能企业所得税税前扣除；覆盖专票普票、收据白条、个人消费、跨年发票等场景 | 确定性规则 + 风险提示，不靠 AI 猜 |
-| 📥 票据与流水 | 批量导入数电票（XML/OFD/PDF）与**电子税务局全量发票导出 XLSX**、银行流水（CSV/Excel），按票号严格去重入池、自动匹配、一键确认入账并生成凭证；**无流水发票支持全选/逐行勾选批量直接入账（已付款/未付款）** | 本地解析（xml/zipfile/pypdf/openpyxl）+ 确定性匹配打分 |
+| 📥 票据与流水 | 批量导入数电票（XML/OFD/PDF）与**电子税务局全量发票导出 XLSX**、银行流水（CSV/Excel），按票号严格去重入池、自动匹配、一键确认入账并生成凭证；**无流水发票支持全选/逐行勾选批量直接入账（已付款/未付款）**；**发票池/流水池支持按销方/购方/对方/方向/类型/状态/日期/金额/关键字查询，实时统计进项/销项金额（含红字负数）与流水收入/支出/净额，并可按销方/购方/对方户名分组汇总** | 本地解析（xml/zipfile/pypdf/openpyxl）+ 确定性匹配打分 |
 | 🖥️ 桌面安装版 | 双击运行的 macOS `.app` / Windows `.exe`，内置 Python/浏览器窗口，无需命令行；数据存用户目录 | PyInstaller + pywebview + Streamlit |
 | 🏦 社保费申报辅助 | 按月汇总参保人数、缴费基数、个人代扣社保/公积金，导出 Excel；单位部分按当地费率在电子税务局/社保客户端申报 | 工资表 + 员工档案汇总，不代替社保申报 |
 | 📋 自主申报填报 | 按期间生成增值税申报表（栏次）、企业所得税预缴表、财务报表、印花税申报表；逐栏展示来源与口径；校验勾稽关系；导出 Excel/JSON；填报进度跟踪 | 引擎取数 → 申报表模板 → 校验器 → openpyxl 导出 |
@@ -718,4 +718,4 @@ data/
 
 ---
 
-*版本 1.70.2 · 最后更新：2026 年 12 月 · 维护者：snz <274043505@qq.com>*
+*版本 1.71.0 · 最后更新：2026 年 12 月 · 维护者：snz <274043505@qq.com>*

@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+from datetime import date as _date
 from typing import Any, Sequence
 
 import pandas as pd
@@ -21,7 +22,7 @@ from engine.money import round2
 from ingest import invoice_reconcile, invoice_tasks, matcher as ingest_matcher
 from ingest.invoice_parser import invoice_counterparty, invoice_item_name
 from ledger import open_items
-from ui.components import cache, formatting as F, ingest_api as IA, nav, theme, ui
+from ui.components import cache, formatting as F, ingest_api as IA, nav, pool_query as PQ, theme, ui
 
 #: 结果缓存键（跨 rerun 展示上一次导入 / 确认结果）
 STATE_INVOICE_RESULT = "ingest_invoice_result"
@@ -1038,38 +1039,393 @@ def _reset_selected(kind: str, edited: pd.DataFrame) -> None:
         st.info("没有可重置的记录。")
 
 
-def _render_pool(kind: str) -> None:
-    """渲染一个池（invoices / transactions）。"""
-    label = POOL_LABELS.get(kind, kind)
-    status = st.selectbox(
-        "状态筛选",
-        STATUS_OPTIONS,
-        index=0,
-        key=f"ingest_{kind}_status",
-    )
+#: 筛选控件 key（「重置筛选」用）
+INVOICE_FILTER_KEYS: tuple[str, ...] = (
+    "ingest_invoices_keyword", "ingest_invoices_seller", "ingest_invoices_buyer",
+    "ingest_invoices_direction", "ingest_invoices_type", "ingest_invoices_status",
+    "ingest_invoices_date_from", "ingest_invoices_date_to",
+    "ingest_invoices_amount_min", "ingest_invoices_amount_max",
+)
+TRANSACTION_FILTER_KEYS: tuple[str, ...] = (
+    "ingest_transactions_keyword", "ingest_transactions_counterparty",
+    "ingest_transactions_direction", "ingest_transactions_status",
+    "ingest_transactions_date_from", "ingest_transactions_date_to",
+    "ingest_transactions_amount_min", "ingest_transactions_amount_max",
+)
+
+
+def _pool_date_default(bounds: tuple[str, str], index: int) -> _date:
+    """日期筛选默认值：数据最早/最晚日期；无数据用今天。"""
+    value = bounds[index] if bounds and len(bounds) > index else ""
+    if value:
+        try:
+            return _date.fromisoformat(value)
+        except ValueError:
+            pass
+    return _date.today()
+
+
+def _pool_select(label: str, options: Sequence[str], key: str, *, help: str = "") -> str:
+    """带 key 的下拉框；若旧状态已不在选项中（如数据被删/换了公司），回到「全部」。"""
+    if st.session_state.get(key) not in options:
+        st.session_state[key] = options[0]
+    return st.selectbox(label, list(options), key=key, help=help or None)
+
+
+def _pool_amount_input(label: str, key: str, *, help: str = "0 表示不限；按金额区间筛选") -> float:
+    current = st.session_state.get(key, 0.0)
     try:
-        rows = IA.invoice_rows(status) if kind == "invoices" else IA.transaction_rows(status)
-    except Exception as exc:  # noqa: BLE001
-        ui.failure(f"读取{label}失败。", exc, show_traceback=False)
-        rows = []
-    all_rows = _safe(IA.invoice_rows, []) if kind == "invoices" else _safe(IA.transaction_rows, [])
-    by_status = {
-        item: sum(1 for row in all_rows if str(row.get("status")) == item) for item in IA.INGEST_STATUSES
-    }
-    st.caption(
-        f"共 {len(all_rows)} 条 · "
-        + " · ".join(f"{item} {count}" for item, count in by_status.items() if count)
-        + (f" · 当前筛选：{status} {len(rows)} 条" if status != "全部" else "")
+        value = float(current)
+    except (TypeError, ValueError):
+        value = 0.0
+    return float(
+        st.number_input(
+            label, min_value=0.0, value=max(0.0, value), step=1000.0, format="%.2f",
+            key=key, help=help,
+        )
     )
-    if not rows:
+
+
+def _reset_pool_filters(keys: Sequence[str]) -> None:
+    """按钮回调：清空筛选条件（在重跑前执行，避免修改已实例化 widget 的状态）。"""
+    for key in keys:
+        st.session_state.pop(key, None)
+
+
+def _invoice_filter_controls(all_rows: Sequence[dict]) -> tuple[list[dict], dict[str, Any]]:
+    """发票池筛选条件 → (筛选后的行, 当前筛选条件)。"""
+    sellers = [PQ.ALL, *PQ.distinct_values(all_rows, "seller")]
+    buyers = [PQ.ALL, *PQ.distinct_values(all_rows, "buyer")]
+    types = [PQ.ALL, *sorted(set(PQ.distinct_values(all_rows, "invoice_type")) | {"专票", "普票"})]
+    directions = [PQ.ALL, "进项", "销项"]
+    bounds = PQ.date_bounds(all_rows, "invoice_date")
+
+    st.markdown("**🔎 查询条件**")
+    row1 = st.columns([3, 2, 2])
+    with row1[0]:
+        keyword = st.text_input(
+            "关键字搜索", key="ingest_invoices_keyword",
+            placeholder="发票号码 / 销方 / 购方 / 项目 / 备注 / 金额…",
+            help="多个关键字用空格隔开（同时满足）；支持票号、销方、购方、项目、备注、金额等。",
+        )
+    with row1[1]:
+        seller = _pool_select("销方（销售方）", sellers, "ingest_invoices_seller", help="按发票销售方筛选")
+    with row1[2]:
+        buyer = _pool_select("购方（购买方）", buyers, "ingest_invoices_buyer", help="按发票购买方筛选")
+
+    row2 = st.columns(5)
+    with row2[0]:
+        direction = _pool_select("发票方向", directions, "ingest_invoices_direction", help="进项 = 收到的发票；销项 = 开出的发票")
+    with row2[1]:
+        invoice_type = _pool_select("发票类型", types, "ingest_invoices_type")
+    with row2[2]:
+        status = _pool_select("状态筛选", STATUS_OPTIONS, "ingest_invoices_status")
+    with row2[3]:
+        date_from = st.date_input(
+            "开票日期从", value=st.session_state.get("ingest_invoices_date_from", _pool_date_default(bounds, 0)),
+            key="ingest_invoices_date_from",
+        )
+    with row2[4]:
+        date_to = st.date_input(
+            "开票日期到", value=st.session_state.get("ingest_invoices_date_to", _pool_date_default(bounds, 1)),
+            key="ingest_invoices_date_to",
+        )
+
+    row3 = st.columns([1.5, 1.5, 4], vertical_alignment="bottom")
+    with row3[0]:
+        amount_min = _pool_amount_input("价税合计最低", "ingest_invoices_amount_min")
+    with row3[1]:
+        amount_max = _pool_amount_input("价税合计最高", "ingest_invoices_amount_max")
+    with row3[2]:
+        st.button(
+            "↺ 重置筛选", key="ingest_invoices_reset_filters", width="content",
+            on_click=_reset_pool_filters, args=(INVOICE_FILTER_KEYS,),
+        )
+
+    rows = PQ.filter_invoices(
+        all_rows,
+        keyword=keyword,
+        seller=seller,
+        buyer=buyer,
+        direction=direction,
+        invoice_type=invoice_type,
+        status=status,
+        date_from=date_from,
+        date_to=date_to,
+        amount_min=amount_min or None,
+        amount_max=amount_max or None,
+    )
+    filters = {
+        "关键字": keyword.strip(), "销方": seller, "购方": buyer,
+        "方向": direction, "类型": invoice_type, "状态": status,
+        "日期从": date_from.isoformat(), "日期到": date_to.isoformat(),
+        "金额最低": amount_min or None, "金额最高": amount_max or None,
+    }
+    return rows, filters
+
+
+def _transaction_filter_controls(all_rows: Sequence[dict]) -> list[dict]:
+    """银行流水池筛选条件 → 筛选后的行。"""
+    counterparties = [PQ.ALL, *PQ.distinct_values(all_rows, "counterparty")]
+    bounds = PQ.date_bounds(all_rows, "transaction_date")
+
+    st.markdown("**🔎 查询条件**")
+    row1 = st.columns([3, 2])
+    with row1[0]:
+        keyword = st.text_input(
+            "关键字搜索", key="ingest_transactions_keyword",
+            placeholder="对方户名 / 摘要 / 交易流水号 / 账号 / 备注 / 金额…",
+            help="多个关键字用空格隔开（同时满足）；支持对方、摘要、流水号、账号、备注、金额。",
+        )
+    with row1[1]:
+        counterparty = _pool_select("对方户名", counterparties, "ingest_transactions_counterparty", help="按银行流水的对方户名筛选")
+
+    row2 = st.columns(4)
+    with row2[0]:
+        direction = _pool_select("收支方向", [PQ.ALL, "收入", "支出"], "ingest_transactions_direction")
+    with row2[1]:
+        status = _pool_select("状态筛选", STATUS_OPTIONS, "ingest_transactions_status")
+    with row2[2]:
+        date_from = st.date_input(
+            "交易日期从", value=st.session_state.get("ingest_transactions_date_from", _pool_date_default(bounds, 0)),
+            key="ingest_transactions_date_from",
+        )
+    with row2[3]:
+        date_to = st.date_input(
+            "交易日期到", value=st.session_state.get("ingest_transactions_date_to", _pool_date_default(bounds, 1)),
+            key="ingest_transactions_date_to",
+        )
+
+    row3 = st.columns([1.5, 1.5, 4], vertical_alignment="bottom")
+    with row3[0]:
+        amount_min = _pool_amount_input("金额最低", "ingest_transactions_amount_min")
+    with row3[1]:
+        amount_max = _pool_amount_input("金额最高", "ingest_transactions_amount_max")
+    with row3[2]:
+        st.button(
+            "↺ 重置筛选", key="ingest_transactions_reset_filters", width="content",
+            on_click=_reset_pool_filters, args=(TRANSACTION_FILTER_KEYS,),
+        )
+
+    return PQ.filter_transactions(
+        all_rows,
+        keyword=keyword,
+        counterparty=counterparty,
+        direction=direction,
+        status=status,
+        date_from=date_from,
+        date_to=date_to,
+        amount_min=amount_min or None,
+        amount_max=amount_max or None,
+    )
+
+
+def _render_invoice_summary(all_rows: Sequence[dict], rows: Sequence[dict]) -> None:
+    """当前筛选结果的发票张数与金额（合计 + 进项/销项拆分）。"""
+    summary = PQ.summarize_invoices(rows)
+    by_direction = summary.get("by_direction") or {}
+    st.markdown("**📊 当前筛选统计**")
+    ui.metric_row(
+        [
+            {"label": "筛选发票张数", "value": f"{summary['count']} 张", "help": "所有筛选条件同时生效"},
+            {"label": "价税合计", "value": F.fmt_money(summary["total_inclusive"]), "help": "票面价税合计；红字/红冲按负数计入"},
+            {"label": "不含税金额", "value": F.fmt_money(summary["amount_exclusive"])},
+            {"label": "税额", "value": F.fmt_money(summary["tax_amount"])},
+        ]
+    )
+    summary_rows = []
+    for direction in ("进项", "销项"):
+        bucket = by_direction.get(direction) or {}
+        summary_rows.append(
+            {
+                "方向": direction,
+                "张数": int(bucket.get("count") or 0),
+                "价税合计": float(bucket.get("total_inclusive") or 0),
+                "不含税金额": float(bucket.get("amount_exclusive") or 0),
+                "税额": float(bucket.get("tax_amount") or 0),
+            }
+        )
+    summary_rows.append(
+        {
+            "方向": "合计",
+            "张数": int(summary["count"]),
+            "价税合计": float(summary["total_inclusive"]),
+            "不含税金额": float(summary["amount_exclusive"]),
+            "税额": float(summary["tax_amount"]),
+        }
+    )
+    summary_frame = pd.DataFrame(summary_rows)
+    st.dataframe(
+        summary_frame,
+        hide_index=True,
+        width="stretch",
+        alt="当前筛选发票按进项、销项及合计汇总的张数与金额",
+        column_config={
+            "方向": st.column_config.TextColumn("方向"),
+            "张数": st.column_config.NumberColumn("张数", format="%d"),
+            "价税合计": st.column_config.NumberColumn("价税合计", format="¥%.2f"),
+            "不含税金额": st.column_config.NumberColumn("不含税金额", format="¥%.2f"),
+            "税额": st.column_config.NumberColumn("税额", format="¥%.2f"),
+        },
+    )
+    st.caption(
+        f"当前筛选 {summary['count']} 张 / 全库 {len(all_rows)} 张；"
+        "进项 = 收到的发票，销项 = 开出的发票；红字/红冲按负数计入。"
+    )
+    with st.expander("🏷️ 按销方 / 购方汇总（当前筛选）", expanded=False):
+        group_label = st.selectbox(
+            "汇总维度", ["按销方汇总", "按购方汇总"], key="ingest_invoices_groupby",
+            help="在当前筛选结果中，按销售方或购买方分组统计张数与金额",
+        )
+        field = "seller" if group_label == "按销方汇总" else "buyer"
+        grouped = PQ.group_invoices_by_party(rows, field)
+        if not grouped:
+            st.caption("当前筛选结果为空，暂无对方汇总。")
+        else:
+            group_frame = pd.DataFrame(
+                [
+                    {
+                        "对方名称": item["name"],
+                        "张数": int(item["count"]),
+                        "价税合计": float(item["total_inclusive"]),
+                        "不含税金额": float(item["amount_exclusive"]),
+                        "税额": float(item["tax_amount"]),
+                        "其中进项金额": float(item["input_total"]),
+                        "其中销项金额": float(item["output_total"]),
+                    }
+                    for item in grouped
+                ]
+            )
+            st.dataframe(
+                group_frame, hide_index=True, width="stretch",
+                alt=f"当前筛选发票{group_label}统计表，按价税合计降序",
+                column_config={
+                    "对方名称": st.column_config.TextColumn("对方名称"),
+                    "张数": st.column_config.NumberColumn("张数", format="%d"),
+                    "价税合计": st.column_config.NumberColumn("价税合计", format="¥%.2f"),
+                    "不含税金额": st.column_config.NumberColumn("不含税金额", format="¥%.2f"),
+                    "税额": st.column_config.NumberColumn("税额", format="¥%.2f"),
+                    "其中进项金额": st.column_config.NumberColumn("其中进项金额", format="¥%.2f"),
+                    "其中销项金额": st.column_config.NumberColumn("其中销项金额", format="¥%.2f"),
+                },
+            )
+            st.caption(f"共 {len(grouped)} 个对方；按当前筛选结果分组，按价税合计从高到低排序。")
+
+
+def _render_transaction_summary(all_rows: Sequence[dict], rows: Sequence[dict]) -> None:
+    """当前筛选流水的笔数、收入/支出/净额。"""
+    summary = PQ.summarize_transactions(rows)
+    st.markdown("**📊 当前筛选统计**")
+    ui.metric_row(
+        [
+            {"label": "筛选流水笔数", "value": f"{summary['count']} 笔", "help": "所有筛选条件同时生效"},
+            {"label": "收入合计", "value": F.fmt_money(summary["income"]), "help": "收支方向为「收入」的金额合计"},
+            {"label": "支出合计", "value": F.fmt_money(summary["expense"]), "help": "收支方向为「支出」的金额合计"},
+            {"label": "净额（收入−支出）", "value": F.fmt_money(summary["net"]), "help": "= 收入合计 − 支出合计；不是银行账户余额"},
+        ]
+    )
+    by_direction = summary.get("by_direction") or {}
+    summary_frame = pd.DataFrame(
+        [
+            {"收支方向": "收入", "笔数": int((by_direction.get("收入") or {}).get("count") or 0), "金额": float((by_direction.get("收入") or {}).get("amount") or 0)},
+            {"收支方向": "支出", "笔数": int((by_direction.get("支出") or {}).get("count") or 0), "金额": float((by_direction.get("支出") or {}).get("amount") or 0)},
+            {"收支方向": "净额（收入−支出）", "笔数": int(summary["count"]), "金额": float(summary["net"])},
+        ]
+    )
+    st.dataframe(
+        summary_frame,
+        hide_index=True,
+        width="stretch",
+        alt="当前筛选银行流水按收入、支出及净额汇总的笔数与金额",
+        column_config={
+            "收支方向": st.column_config.TextColumn("收支方向"),
+            "笔数": st.column_config.NumberColumn("笔数", format="%d"),
+            "金额": st.column_config.NumberColumn("金额", format="¥%.2f"),
+        },
+    )
+    st.caption(
+        f"当前筛选 {summary['count']} 笔 / 全库 {len(all_rows)} 笔；"
+        "净额 = 收入合计 − 支出合计，仅反映筛选范围内流水，不是银行账户余额。"
+    )
+    with st.expander("🏷️ 按对方户名汇总（当前筛选）", expanded=False):
+        grouped = PQ.group_transactions_by_counterparty(rows)
+        if not grouped:
+            st.caption("当前筛选结果为空，暂无对方汇总。")
+        else:
+            group_frame = pd.DataFrame(
+                [
+                    {
+                        "对方户名": item["counterparty"],
+                        "笔数": int(item["count"]),
+                        "收入": float(item["income"]),
+                        "支出": float(item["expense"]),
+                        "净额": float(item["net"]),
+                        "收入笔数": int(item["income_count"]),
+                        "支出笔数": int(item["expense_count"]),
+                    }
+                    for item in grouped
+                ]
+            )
+            st.dataframe(
+                group_frame, hide_index=True, width="stretch",
+                alt="当前筛选银行流水按对方户名汇总的笔数、收入、支出与净额表",
+                column_config={
+                    "对方户名": st.column_config.TextColumn("对方户名"),
+                    "笔数": st.column_config.NumberColumn("笔数", format="%d"),
+                    "收入": st.column_config.NumberColumn("收入", format="¥%.2f"),
+                    "支出": st.column_config.NumberColumn("支出", format="¥%.2f"),
+                    "净额": st.column_config.NumberColumn("净额", format="¥%.2f"),
+                    "收入笔数": st.column_config.NumberColumn("收入笔数", format="%d"),
+                    "支出笔数": st.column_config.NumberColumn("支出笔数", format="%d"),
+                },
+            )
+            st.caption(f"共 {len(grouped)} 个对方；按当前筛选结果分组，按收入+支出金额从高到低排序。")
+
+
+def _render_pool(kind: str) -> None:
+    """渲染一个池（invoices / transactions）：查询条件 + 金额统计 + 可编辑明细。"""
+    label = POOL_LABELS.get(kind, kind)
+    all_rows = _safe(IA.invoice_rows, []) if kind == "invoices" else _safe(IA.transaction_rows, [])
+    if not all_rows:
         st.info(
-            f"{label}暂无{'符合筛选条件的' if status != '全部' else ''}记录。"
-            "可直接上传文件，或使用上方「手动录入发票 / 手动录入单笔银行流水」。",
+            f"{label}暂无记录。可直接上传文件，或使用上方「手动录入发票 / 手动录入单笔银行流水」。",
             icon="🗂️",
         )
         return
 
+    by_status = {
+        item: sum(1 for row in all_rows if str(row.get("status")) == item) for item in IA.INGEST_STATUSES
+    }
+    if kind == "invoices":
+        all_summary = PQ.summarize_invoices(all_rows)
+        all_by_dir = all_summary.get("by_direction") or {}
+        st.caption(
+            f"全库共 {len(all_rows)} 张发票 · "
+            + " · ".join(f"{item} {count}" for item, count in by_status.items() if count)
+            + f"；价税合计 {F.fmt_money(all_summary['total_inclusive'])}（不含税 {F.fmt_money(all_summary['amount_exclusive'])} / 税额 {F.fmt_money(all_summary['tax_amount'])}）"
+            + f"；进项 {int((all_by_dir.get('进项') or {}).get('count') or 0)} 张 {F.fmt_money((all_by_dir.get('进项') or {}).get('total_inclusive'))}"
+            + f" · 销项 {int((all_by_dir.get('销项') or {}).get('count') or 0)} 张 {F.fmt_money((all_by_dir.get('销项') or {}).get('total_inclusive'))}"
+        )
+        rows, _filters = _invoice_filter_controls(all_rows)
+        _render_invoice_summary(all_rows, rows)
+        if not rows:
+            st.warning("没有符合当前筛选条件的发票。请调整条件，或点击「↺ 重置筛选」。", icon="🔎")
+            return
+    else:
+        all_summary = PQ.summarize_transactions(all_rows)
+        st.caption(
+            f"全库共 {len(all_rows)} 笔流水 · "
+            + " · ".join(f"{item} {count}" for item, count in by_status.items() if count)
+            + f"；收入 {F.fmt_money(all_summary['income'])} · 支出 {F.fmt_money(all_summary['expense'])} · 净额 {F.fmt_money(all_summary['net'])}"
+        )
+        rows = _transaction_filter_controls(all_rows)
+        _render_transaction_summary(all_rows, rows)
+        if not rows:
+            st.warning("没有符合当前筛选条件的银行流水。请调整条件，或点击「↺ 重置筛选」。", icon="🔎")
+            return
+
     columns = INVOICE_POOL_COLUMNS if kind == "invoices" else TRANSACTION_POOL_COLUMNS
+    st.markdown("**📋 明细**（可修改备注；勾选后可删除/忽略/重置未入账记录）")
     frame = _pool_frame(rows, columns)
     edited = st.data_editor(
         frame,

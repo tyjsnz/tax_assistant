@@ -123,6 +123,27 @@ def _seed_demo_via_settings(at: AppTest | None = None) -> AppTest:
     return at
 
 
+def _pin_analysis_to_demo_year(monkeypatch) -> None:
+    """示例数据固定为 2026 年；跨年运行时把经营分析“今天”固定为 2026-12-31。"""
+    from datetime import date as _date
+
+    from management import analysis
+
+    class _FakeDate(_date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 31)
+
+    monkeypatch.setattr(analysis, "date", _FakeDate)
+
+    try:
+        from ledger import invoice_tax_repair
+
+        monkeypatch.setattr(invoice_tax_repair, "today", lambda: _date(2026, 12, 31), raising=False)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def test_load_demo_data_from_settings() -> None:
     """示例数据只在设置→数据管理加载，加载后台账与票据池均有数据。"""
     pytest.importorskip("ledger.seed")
@@ -914,9 +935,10 @@ def test_manual_bank_transaction_entry() -> None:
     assert saved["status"] == "待匹配"
 
 
-def test_business_analysis_untagged_guidance_and_inline_tagging() -> None:
+def test_business_analysis_untagged_guidance_and_inline_tagging(monkeypatch) -> None:
     import ledger
 
+    _pin_analysis_to_demo_year(monkeypatch)
     at = _seed_demo_via_settings()
     _goto(at, "📊 经营分析")
     _assert_clean(at, "经营分析（未打标签）")
@@ -1235,8 +1257,9 @@ def test_direct_batch_select_all_paid_posts_multiple() -> None:
     assert at.checkbox(key="ingest_direct_select_all").value is False
 
 
-def test_business_analysis_one_click_invoice_tax_fix_ui() -> None:
+def test_business_analysis_one_click_invoice_tax_fix_ui(monkeypatch) -> None:
     """经营分析页：发现发票票面税额与台账/凭证不一致时，有提示并可一键修正。"""
+    _pin_analysis_to_demo_year(monkeypatch)
     from ledger import income_ledger, invoice_tax_repair, journal
     from ledger.store import table
 
@@ -1317,3 +1340,224 @@ def test_invoice_calculator_q1_3pct_uses_3_percent() -> None:
     # 年度汇总应显示 13,137.67，而不是 4,465.94
     assert "13,137.67" in body or "13137.67" in body
     assert "4,465.94" not in body and "4465.94" not in body
+
+
+def _seed_pool_filter_rows() -> None:
+    """票据池/流水池查询统计测试数据：2 笔进项、1 笔销项、3 笔流水。"""
+    from ledger import store
+
+    rows = [
+        {"id": "INV001", "invoice_no": "SALE-001", "invoice_date": "2026-03-15", "direction": "销项",
+         "invoice_type": "专票", "seller": "昆明霖尚科技有限公司", "buyer": "客户甲",
+         "item_name": "*技术服务*软件开发", "amount_exclusive": 10000.0, "tax_amount": 300.0,
+         "total_inclusive": 10300.0, "status": "已入账", "note": "正常销售"},
+        {"id": "INV002", "invoice_no": "PUR-001", "invoice_date": "2026-04-02", "direction": "进项",
+         "invoice_type": "普票", "seller": "供应商乙有限公司", "buyer": "昆明霖尚科技有限公司",
+         "item_name": "*电子设备*笔记本", "amount_exclusive": 5000.0, "tax_amount": 50.0,
+         "total_inclusive": 5050.0, "status": "待匹配", "note": ""},
+        {"id": "INV003", "invoice_no": "PUR-002", "invoice_date": "2026-05-03", "direction": "进项",
+         "invoice_type": "专票", "seller": "供应商丙有限公司", "buyer": "昆明霖尚科技有限公司",
+         "item_name": "*生产生活服务*咨询费", "amount_exclusive": 20000.0, "tax_amount": 600.0,
+         "total_inclusive": 20600.0, "status": "已入账", "note": ""},
+    ]
+    for row in rows:
+        store.table("invoices").append(row)
+    txs = [
+        {"id": "BTX001", "transaction_date": "2026-03-20", "direction": "收入", "amount": 10300.0,
+         "counterparty": "客户甲", "summary": "软件服务费", "status": "已入账"},
+        {"id": "BTX002", "transaction_date": "2026-04-05", "direction": "支出", "amount": 1200.0,
+         "counterparty": "供应商乙有限公司", "summary": "购买笔记本", "status": "待匹配"},
+        {"id": "BTX003", "transaction_date": "2026-05-06", "direction": "收入", "amount": 500.0,
+         "counterparty": "客户乙", "summary": "咨询费尾款", "status": "待匹配"},
+    ]
+    for row in txs:
+        store.table("bank_transactions").append(row)
+
+
+def _metric_map(at) -> dict[str, str]:
+    return {str(metric.label): str(metric.value) for metric in at.metric}
+
+
+def test_ingest_pool_filter_by_seller_and_keyword_statistics() -> None:
+    """发票池可按销方/购方/关键字/方向和金额筛选，并统计进项/销项金额。"""
+    _seed_pool_filter_rows()
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（查询统计）")
+    assert at.text_input(key="ingest_invoices_keyword")
+    assert at.selectbox(key="ingest_invoices_seller")
+    assert at.selectbox(key="ingest_invoices_buyer")
+    assert at.selectbox(key="ingest_invoices_direction")
+    assert at.selectbox(key="ingest_invoices_type")
+
+    # 按销方筛选
+    at.selectbox(key="ingest_invoices_seller").set_value("供应商乙有限公司").run()
+    _assert_clean(at, "票据与流水（按销方筛选）")
+    metrics = _metric_map(at)
+    assert metrics["筛选发票张数"] == "1 张"
+    assert metrics["价税合计"] == "¥5,050.00"
+    assert metrics["不含税金额"] == "¥5,000.00"
+    assert metrics["税额"] == "¥50.00"
+    summary = [
+        df.value for df in at.dataframe
+        if hasattr(df.value, "columns") and {"方向", "张数", "价税合计"}.issubset(set(df.value.columns))
+    ]
+    assert summary, "应展示按进项/销项/合计汇总的发票金额表"
+    rows = {str(row["方向"]): row for _, row in summary[0].iterrows()}
+    assert int(rows["进项"]["张数"]) == 1 and float(rows["进项"]["价税合计"]) == 5050.0
+    assert int(rows["销项"]["张数"]) == 0 and float(rows["销项"]["价税合计"]) == 0.0
+    assert int(rows["合计"]["张数"]) == 1 and float(rows["合计"]["价税合计"]) == 5050.0
+
+    # 重置筛选
+    at.button(key="ingest_invoices_reset_filters").click().run()
+    _assert_clean(at, "票据与流水（重置发票筛选）")
+    assert at.selectbox(key="ingest_invoices_seller").value == "全部"
+    assert _metric_map(at)["筛选发票张数"] == "3 张"
+    assert _metric_map(at)["价税合计"] == "¥35,950.00"
+
+    # 关键字搜索发票号码
+    at.text_input(key="ingest_invoices_keyword").set_value("PUR-002").run()
+    _assert_clean(at, "票据与流水（关键字找票）")
+    assert _metric_map(at)["筛选发票张数"] == "1 张"
+    assert _metric_map(at)["价税合计"] == "¥20,600.00"
+
+    # 方向筛选：进项 2 张，合计 25,650
+    at.button(key="ingest_invoices_reset_filters").click().run()
+    at.selectbox(key="ingest_invoices_direction").set_value("进项").run()
+    _assert_clean(at, "票据与流水（进项筛选）")
+    assert _metric_map(at)["筛选发票张数"] == "2 张"
+    assert _metric_map(at)["价税合计"] == "¥25,650.00"
+    assert "进项 2 张" in "\n".join(c.value for c in at.caption if hasattr(c, "value"))
+
+    # 购方筛选
+    at.button(key="ingest_invoices_reset_filters").click().run()
+    at.selectbox(key="ingest_invoices_buyer").set_value("客户甲").run()
+    _assert_clean(at, "票据与流水（购方筛选）")
+    assert _metric_map(at)["筛选发票张数"] == "1 张"
+    assert _metric_map(at)["价税合计"] == "¥10,300.00"
+
+
+def test_ingest_pool_filter_transactions_statistics() -> None:
+    """银行流水可按收/付、对方、关键字、日期筛选并统计收入/支出/净额。"""
+    _seed_pool_filter_rows()
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（流水查询）")
+    assert at.selectbox(key="ingest_transactions_direction")
+    assert at.selectbox(key="ingest_transactions_counterparty")
+    assert at.text_input(key="ingest_transactions_keyword")
+
+    # 按对方筛选（支出 1 笔）
+    at.selectbox(key="ingest_transactions_counterparty").set_value("供应商乙有限公司").run()
+    _assert_clean(at, "票据与流水（按对方筛选流水）")
+    metrics = _metric_map(at)
+    assert metrics["筛选流水笔数"] == "1 笔"
+    assert metrics["收入合计"] == "¥0.00"
+    assert metrics["支出合计"] == "¥1,200.00"
+    assert metrics["净额（收入−支出）"] == "¥-1,200.00"
+    summary = [
+        df.value for df in at.dataframe
+        if hasattr(df.value, "columns") and {"收支方向", "笔数", "金额"}.issubset(set(df.value.columns))
+    ]
+    assert summary, "应展示按收入/支出/净额汇总的流水统计表"
+    rows = {str(row["收支方向"]): row for _, row in summary[0].iterrows()}
+    assert int(rows["收入"]["笔数"]) == 0 and float(rows["收入"]["金额"]) == 0.0
+    assert int(rows["支出"]["笔数"]) == 1 and float(rows["支出"]["金额"]) == 1200.0
+    assert float(rows["净额（收入−支出）"]["金额"]) == -1200.0
+
+    # 重置后按方向=收入，2 笔 10,800
+    at.button(key="ingest_transactions_reset_filters").click().run()
+    _assert_clean(at, "票据与流水（重置流水筛选）")
+    assert at.selectbox(key="ingest_transactions_counterparty").value == "全部"
+    assert _metric_map(at)["筛选流水笔数"] == "3 笔"
+    at.selectbox(key="ingest_transactions_direction").set_value("收入").run()
+    _assert_clean(at, "票据与流水（收入流水筛选）")
+    metrics = _metric_map(at)
+    assert metrics["筛选流水笔数"] == "2 笔"
+    assert metrics["收入合计"] == "¥10,800.00"
+    assert metrics["支出合计"] == "¥0.00"
+    assert metrics["净额（收入−支出）"] == "¥10,800.00"
+
+    # 关键字 + 金额区间
+    at.button(key="ingest_transactions_reset_filters").click().run()
+    at.text_input(key="ingest_transactions_keyword").set_value("咨询费").run()
+    _assert_clean(at, "票据与流水（关键字流水）")
+    assert _metric_map(at)["筛选流水笔数"] == "1 笔"
+    assert _metric_map(at)["收入合计"] == "¥500.00"
+
+
+def test_ingest_pool_filter_date_amount_type_and_grouped_summary() -> None:
+    """发票池支持日期、金额、类型、状态筛选，并可查看按销方/购方汇总。"""
+    from datetime import date
+
+    _seed_pool_filter_rows()
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（日期金额筛选）")
+
+    # 日期区间：4 月只有一笔进项 5,050
+    at.date_input(key="ingest_invoices_date_from").set_value(date(2026, 4, 1)).run()
+    at.date_input(key="ingest_invoices_date_to").set_value(date(2026, 4, 30)).run()
+    _assert_clean(at, "票据与流水（按日期筛选）")
+    assert _metric_map(at)["筛选发票张数"] == "1 张"
+    assert _metric_map(at)["价税合计"] == "¥5,050.00"
+
+    # 重置后按类型：专票 2 张 30,900
+    at.button(key="ingest_invoices_reset_filters").click().run()
+    at.selectbox(key="ingest_invoices_type").set_value("专票").run()
+    _assert_clean(at, "票据与流水（按类型筛选）")
+    assert _metric_map(at)["筛选发票张数"] == "2 张"
+    assert _metric_map(at)["价税合计"] == "¥30,900.00"
+
+    # 状态：待匹配 1 张 5,050
+    at.button(key="ingest_invoices_reset_filters").click().run()
+    at.selectbox(key="ingest_invoices_status").set_value("待匹配").run()
+    _assert_clean(at, "票据与流水（按状态筛选）")
+    assert _metric_map(at)["筛选发票张数"] == "1 张"
+    assert _metric_map(at)["价税合计"] == "¥5,050.00"
+
+    # 金额区间：20,000 ~ 30,000 → 1 张 20,600
+    at.button(key="ingest_invoices_reset_filters").click().run()
+    at.number_input(key="ingest_invoices_amount_min").set_value(20000.0).run()
+    at.number_input(key="ingest_invoices_amount_max").set_value(30000.0).run()
+    _assert_clean(at, "票据与流水（按金额筛选）")
+    assert _metric_map(at)["筛选发票张数"] == "1 张"
+    assert _metric_map(at)["价税合计"] == "¥20,600.00"
+
+    # 按购方汇总（当前筛选只有 客户甲）
+    at.button(key="ingest_invoices_reset_filters").click().run()
+    at.selectbox(key="ingest_invoices_groupby").set_value("按购方汇总").run()
+    _assert_clean(at, "票据与流水（按购方汇总）")
+    grouped = [
+        df.value for df in at.dataframe
+        if hasattr(df.value, "columns") and {"对方名称", "张数", "其中进项金额", "其中销项金额"}.issubset(set(df.value.columns))
+    ]
+    assert grouped, "应展示按销方/购方汇总表"
+    names = set(str(value) for value in grouped[0]["对方名称"].tolist())
+    assert {"客户甲", "昆明霖尚科技有限公司"}.issubset(names)
+    total = float(grouped[0]["张数"].sum())
+    assert total == 3.0
+
+
+def test_ingest_transactions_filter_by_date_and_amount() -> None:
+    """银行流水支持日期与金额区间筛选。"""
+    from datetime import date
+
+    _seed_pool_filter_rows()
+    at = _new_app()
+    _goto(at, "📥 票据与流水")
+    _assert_clean(at, "票据与流水（流水日期金额筛选）")
+
+    at.date_input(key="ingest_transactions_date_from").set_value(date(2026, 4, 1)).run()
+    at.date_input(key="ingest_transactions_date_to").set_value(date(2026, 4, 30)).run()
+    _assert_clean(at, "票据与流水（流水日期筛选）")
+    assert _metric_map(at)["筛选流水笔数"] == "1 笔"
+    assert _metric_map(at)["支出合计"] == "¥1,200.00"
+    assert _metric_map(at)["收入合计"] == "¥0.00"
+
+    at.button(key="ingest_transactions_reset_filters").click().run()
+    at.number_input(key="ingest_transactions_amount_min").set_value(500.0).run()
+    at.number_input(key="ingest_transactions_amount_max").set_value(600.0).run()
+    _assert_clean(at, "票据与流水（流水金额筛选）")
+    assert _metric_map(at)["筛选流水笔数"] == "1 笔"
+    assert _metric_map(at)["收入合计"] == "¥500.00"
